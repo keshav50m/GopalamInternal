@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addGoldBalance } from '../src/lib/manager-gold.ts';
-import { FILING_ROWS_PER_SIDE, parseFilingRows, validDate, validateFilingEntry } from '../src/lib/manager-filing.ts';
+import { validateJobCardKarat, FILING_ROWS_PER_SIDE, parseFilingRows, validDate, validateFilingEntry } from '../src/lib/manager-filing.ts';
 const row = { fieldId: '012345678901234567890123', label: 'Weight (g)', given: '10.250', received: '' };
 test('balance additions accumulate exactly and never replace the existing amount', () => {
   assert.equal(addGoldBalance('100.250', '20.125'), '120.375');
@@ -67,4 +67,12 @@ test('limit filing fields per side while allowing rows on both sides', () => {
   }));
   assert.ok('rows' in parseFilingRows([...rows, ...rows.map(row => ({ ...row, side: 'received' }))]));
   assert.ok('error' in parseFilingRows([...rows, { fieldName: 'Extra', value: '1', side: 'given' }]));
+});
+
+test('saving a job card requires exactly one supported karat', () => {
+  assert.equal(validateJobCardKarat([14]), null);
+  assert.equal(validateJobCardKarat([18]), null);
+  for (const value of [undefined, null, [], [14,18], [14,14], [18,18], [22], ["14"], "18"]) {
+    assert.ok(validateJobCardKarat(value));
+  }
 });

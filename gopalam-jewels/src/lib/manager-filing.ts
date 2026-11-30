@@ -79,3 +79,16 @@ export function validateFilingEntry(body: unknown): string | null {
   if (splitDates && record.values.some(row => row.received.trim()) && !validDate(record.receivedDate)) return "Choose the date received from the worker.";
   return hasValue ? null : "Enter at least one given or received value.";
 }
+
+export function validateJobCardKarat(value: unknown): string | null {
+  if (!Array.isArray(value) || value.length === 0) {
+    return "Select either 14 Karat or 18 Karat before saving.";
+  }
+  if (value.length !== 1) {
+    return "Select only one purity: 14 Karat or 18 Karat.";
+  }
+  if (value[0] !== 14 && value[0] !== 18) {
+    return "Select either 14 Karat or 18 Karat before saving.";
+  }
+  return null;
+}

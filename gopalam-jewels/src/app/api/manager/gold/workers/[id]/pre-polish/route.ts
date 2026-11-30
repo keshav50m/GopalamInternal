@@ -2,7 +2,7 @@ import { nextJobCardNumber } from "@/lib/jobCardSequence";
 import { MongoServerError, ObjectId } from "mongodb";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuthenticatedUser } from "@/lib/manager-auth";
-import { parseFilingRows, validateFilingEntry, type FilingValue } from "@/lib/manager-filing";
+import { parseFilingRows, validateFilingEntry, validateJobCardKarat, type FilingValue } from "@/lib/manager-filing";
 import { filingCollections, resolveFilingRows, serializeFilingEntry, serializeFilingField } from "@/lib/manager-pre-polish-store";
 
 type Context = { params: Promise<{ id: string }> };
@@ -53,10 +53,9 @@ async function save(request: NextRequest, context: Context, editing: boolean) {
       return NextResponse.json({ error: "Provide a record." }, { status: 400 });
     }
 
-    if (body.karats !== undefined && (!Array.isArray(body.karats) || body.karats.length > 2 || body.karats.some((karat: unknown) => karat !== 14 && karat !== 18))) {
-      return NextResponse.json({ error: "Choose 14 Karat or 18 Karat." }, { status: 400 });
-    }
-    const karatUpdate = body.karats === undefined ? {} : { karats: [...new Set<number>(body.karats)] };
+    const karatError = validateJobCardKarat(body.karats);
+    if (karatError) return NextResponse.json({ error: karatError }, { status: 400 });
+    const karatUpdate = { karats: [body.karats[0] as number] };
     const parsed = "rows" in body ? parseFilingRows(body.rows) : null;
     if (parsed && "error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
     const rows = parsed?.rows;

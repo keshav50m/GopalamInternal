@@ -30,7 +30,8 @@ export default function GoldManufacturing() {
   const [message, setMessage] = useState("");
   const addButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("section") === "polish") setSection("polish");
+    const requestedSection = new URLSearchParams(window.location.search).get("section");
+    if (requestedSection === "polish" || requestedSection === "setting") setSection(requestedSection);
     let active = true;
     (async () => {
       try {
@@ -107,14 +108,10 @@ export default function GoldManufacturing() {
     return (
       <li key={worker.id}>
         <div className={rosterStyles.row}>
-          {worker.stage === "filing" || worker.stage === "polish" ? (
-            <Link href={worker.stage === "polish" ? `/manager/gold/polish/before-setting/${worker.id}` : `/manager/gold/filing/${worker.id}`} className={rosterStyles.workerLink}>
-              {workerIdentity(worker)}
-              <ChevronRight size={18} aria-hidden="true" />
-            </Link>
-          ) : (
-            <div className={rosterStyles.workerName}>{workerIdentity(worker)}</div>
-          )}
+          <Link href={worker.stage === "polish" ? `/manager/gold/polish/before-setting/${worker.id}` : `/manager/gold/${worker.stage}/${worker.id}`} className={rosterStyles.workerLink}>
+            {workerIdentity(worker)}
+            <ChevronRight size={18} aria-hidden="true" />
+          </Link>
           {worker.deleted ? (
             <button type="button" className={`${styles.secondary} ${rosterStyles.restoreButton}`} aria-label={`Restore ${worker.name}`} disabled={busy} onClick={() => updateWorkerStatus(worker, false)}>
               Restore
@@ -138,7 +135,7 @@ export default function GoldManufacturing() {
           <div id={`delete-worker-${worker.id}`} className={rosterStyles.confirmDelete}>
             <div>
               <strong>Delete {worker.name}?</strong>
-              <p>{worker.stage !== "setting" ? "Their saved job cards stay available under Deleted workers." : "You can restore this worker from Deleted workers."}</p>
+              <p>{"Their saved job cards stay available under Deleted workers."}</p>
             </div>
             <div className={styles.actions}>
               <button type="button" className={styles.secondary} disabled={busy} onClick={() => {

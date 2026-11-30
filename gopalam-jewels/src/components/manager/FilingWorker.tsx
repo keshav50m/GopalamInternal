@@ -6,6 +6,7 @@ import { ArrowLeft, Plus, X } from "lucide-react";
 import {
   FILING_ROWS_PER_SIDE,
   parseFilingRows,
+  validateJobCardKarat,
   type FilingEntry,
   type FilingField,
   type FilingRow,
@@ -176,6 +177,11 @@ function JobCardEditor({
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
+    const karatError = validateJobCardKarat(karats);
+    if (karatError) {
+      setError(karatError);
+      return;
+    }
     // Unused default fields can stay blank while the rest of the card is saved.
     const completedRows = rows.filter(row => !row.defaultName || row.value.trim() || fieldKey(row.fieldName) !== fieldKey(row.defaultName));
     const result = parseFilingRows(completedRows);
@@ -211,7 +217,7 @@ function JobCardEditor({
       <header className={styles.cardHeader}>
         <h2 id={headingId}>{entry ? `Edit ${entry.jobCardCode || "job card"}` : "New job card"}</h2>
         {!prePolish && <p>Choose a saved field or type a new name beside its value.</p>}
-        <fieldset className={styles.karats}><legend>Gold purity</legend>{[14, 18].map(karat => <label key={karat}><input type="checkbox" checked={karats.includes(karat)} disabled={saving} onChange={event => setKarats(current => event.target.checked ? [...current, karat] : current.filter(value => value !== karat))}/>{karat} Karat</label>)}</fieldset>
+        <fieldset className={styles.karats}><legend>Gold purity · Select one</legend>{[14, 18].map(karat => <label key={karat}><input type="checkbox" checked={karats.includes(karat)} disabled={saving} onChange={event => setKarats(current => event.target.checked ? [...current, karat] : current.filter(value => value !== karat))}/>{karat} Karat</label>)}</fieldset>
       </header>
       <div className={styles.ledger}>
         <CreatedAt value={entry?.createdAt} />
