@@ -1,0 +1,4 @@
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; margin: 16px 0; border: 1px solid #ddddd6; border-radius: 8px; background: #fff; }
+.notice p { margin: 0; flex: 1; color: #326140; font-size: 14px; line-height: 1.5; }
+.notice .dismiss { min-height: 36px; padding: 8px; border: 0; background: transparent; color: #696962; margin-left: auto; }
+.notice .dismiss:hover { background: #f3f3ef; color: #292925; }

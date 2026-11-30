@@ -13,7 +13,8 @@
     "test:casting-catalogue-enquiry": "node --test --experimental-strip-types tests/castingCatalogueEnquiry.test.ts",
     "test:polki": "node --test --experimental-strip-types tests/polki.test.ts",
     "benchmark:polki": "node --experimental-strip-types scripts/benchmark-polki.mjs",
-    "test:polki-pdf": "node scripts/test-polki-pdf.cjs"
+    "test:polki-pdf": "node scripts/test-polki-pdf.cjs",
+    "seed:manager": "node --env-file-if-exists=server/.env --env-file-if-exists=.env.local scripts/create-initial-manager.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1111.0",

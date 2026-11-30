@@ -16,7 +16,7 @@ export default function ForgotPasswordPage() {
     setError("");
     setSubmitting(true);
     try {
-      const response = await fetch("/api/auth/forgot-password", {
+      const response = await fetch(username.trim().toLowerCase() === "manager" ? "/api/manager/auth/forgot-password" : "/api/auth/forgot-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username }),

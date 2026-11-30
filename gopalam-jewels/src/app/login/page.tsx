@@ -15,7 +15,7 @@ function LoginForm() {
     setError("");
     setSubmitting(true);
     try {
-      const response = await fetch("/api/auth/login", {
+      const response = await fetch(username.trim().toLowerCase() === "manager" ? "/api/manager/auth/login" : "/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password }),
@@ -25,6 +25,7 @@ function LoginForm() {
         setError(data.error || "Invalid username or password.");
         return;
       }
+      if (data.role === "manager") { window.location.href = "/manager"; return; }
       localStorage.removeItem("jewelleryType");
       window.location.href = "/?select=1";
     } catch {

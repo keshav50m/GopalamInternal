@@ -1,0 +1,141 @@
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.list li + li {
+  border-top: 1px solid #e8e8e2;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+}
+
+.roster .workerLink,
+.workerName {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 8px;
+  border-radius: 6px;
+  color: #292925;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.roster .workerLink:hover {
+  background: #f7f7f3;
+  text-decoration: none;
+}
+
+.workerLink span {
+  flex: 1;
+}
+
+.workerLink svg,
+.workerName svg {
+  flex-shrink: 0;
+  color: #696962;
+}
+
+.workerLink svg:last-child {
+  color: #806324;
+}
+
+.roster .deleteButton,
+.roster .restoreButton {
+  flex-shrink: 0;
+  padding: 8px 12px;
+}
+
+.roster .deleteButton {
+  color: #8b3d32;
+  background: transparent;
+  border-color: transparent;
+}
+
+.roster .deleteButton:hover,
+.roster .deleteButton[aria-expanded="true"] {
+  background: #fbf3f1;
+  border-color: #eedbd6;
+}
+
+.confirmDelete {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px;
+  background: #fbf3f1;
+  border-top: 1px solid #eedbd6;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.confirmDelete strong {
+  font-weight: 600;
+}
+
+.confirmDelete p {
+  margin: 4px 0 0;
+  color: #696962;
+}
+
+.roster .confirmButton {
+  background: #8b3d32;
+  border-color: #8b3d32;
+}
+
+.roster .confirmButton:hover {
+  background: #732e25;
+}
+
+.deletedList {
+  border-top: 1px solid #e8e8e2;
+  background: #fafaf8;
+}
+
+.deletedList summary {
+  margin: 4px;
+  padding: 12px 16px;
+  color: #55554d;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.deletedList summary span {
+  margin-left: 4px;
+  color: #696962;
+}
+
+.deletedList[open] .list {
+  border-top: 1px solid #e8e8e2;
+}
+
+@media (max-width: 640px) {
+  .row {
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  .roster .workerLink,
+  .workerName {
+    gap: 8px;
+  }
+}
+.deletedSection { position: relative; }
+.deletedSection summary { padding-right: 48px; }
+.roster .dismissDeleted { position: absolute; top: 8px; right: 12px; min-height: 36px; padding: 8px; border: 0; background: transparent; color: #696962; }
+.roster .dismissDeleted:hover { background: #f3f3ef; color: #292925; }
+.polishParts { display: flex; gap: 8px; margin-bottom: 20px; }
+.polishParts button { background: #fff; border-color: #ddddd6; color: #55554d; }
+.polishParts button[aria-pressed=true] { background: #f1eee5; border-color: #806324; color: #6b5424; }
+.polishParts button:hover { background: #eae7dc; }
