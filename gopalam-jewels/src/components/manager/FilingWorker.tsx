@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Plus, X } from "lucide-react";
 import {
   FILING_ROWS_PER_SIDE,
   parseFilingRows,
   validateJobCardKarat,
   type FilingEntry,
+  type FilingWorkerData,
   type FilingField,
   type FilingRow,
   type FilingSide,
@@ -56,11 +57,6 @@ function valuesFor(entry: FilingEntry, side: FilingSide) {
     .sort((a, b) => (a[position] ?? 0) - (b[position] ?? 0));
 }
 
-function entryRows(entry: FilingEntry): CalculationRow[] {
-  const rows = SECTIONS.flatMap(({ side }) => valuesFor(entry, side).map(value => ({ side, fieldName: value.label, value: value[side] })));
-  return withHandoffWeight(rows, entry.settingHandoff);
-}
-
 function withHandoffWeight(rows: CalculationRow[], handoff?: SettingHandoff): CalculationRow[] {
   if (!handoff) return rows;
   return [{ side: "given", fieldName: "Item weight", value: handoff.grossWeight }, ...rows.filter(row => row.side === "received")];
@@ -91,8 +87,7 @@ function WeightBonus({ value }: { value: string }) {
   return bonus === null ? null : <span className={styles.weightBonus}>(+{formatTotal(bonus)} · 1%)</span>;
 }
 
-function Wastage({ rows, prePolish = false }: { rows: CalculationRow[]; prePolish?: boolean }) {
-  const totals = filingTotals(rows, { prePolish });
+function Wastage({ totals }: { totals: ReturnType<typeof filingTotals> }) {
   return <div className={styles.wastage} aria-live="polite"><div><span>Wastage</span><strong>{formatTotal(totals.wastage)}</strong></div><div><span>Wastage percentage</span><strong>{totals.percent === null ? "—" : `${totals.percent.toFixed(2)}%`}</strong></div></div>;
 }
 
@@ -315,7 +310,7 @@ function JobCardEditor({
           );
         })}
       </div>
-      <Wastage rows={calculationRows} prePolish={prePolish} />
+      <Wastage totals={totals} />
       <footer className={styles.cardFooter}>
         {entry && <DeleteJobCard entry={entry} endpoint={endpoint} onDeleted={onDeleted} disabled={saving} />}
         {error && <p className={managerStyles.error} role="alert">{error}</p>}
@@ -328,24 +323,27 @@ function JobCardEditor({
   );
 }
 
-export default function FilingWorker({ workerId, prePolish: beforePolish = false, afterPolish = false }: { workerId: string; prePolish?: boolean; afterPolish?: boolean }) {
+export default function FilingWorker({ workerId, prePolish: beforePolish = false, afterPolish = false, initialData, initialError = "" }: {
+  workerId: string; prePolish?: boolean; afterPolish?: boolean; initialData?: FilingWorkerData; initialError?: string;
+}) {
   const prePolish = beforePolish || afterPolish;
   const polishLabel = afterPolish ? "After setting" : "Before setting";
   const [deletedEntry, setDeletedEntry] = useState<FilingEntry | null>(null);
   const [restoring, setRestoring] = useState(false);
-  const [worker, setWorker] = useState<Worker | null>(null);
-  const [hiddenFields, setHiddenFields] = useState<string[]>([]);
-  const [fields, setFields] = useState<FilingField[]>([]);
-  const [entries, setEntries] = useState<FilingEntry[]>([]);
-  const [nextCursor, setNextCursor] = useState<number | null>(null);
+  const [worker, setWorker] = useState<Worker | null>(initialData?.worker ?? null);
+  const [hiddenFields, setHiddenFields] = useState<string[]>(initialData?.hiddenFields ?? []);
+  const [fields, setFields] = useState<FilingField[]>(initialData?.fields ?? []);
+  const [entries, setEntries] = useState<FilingEntry[]>(initialData?.entries ?? []);
+  const [nextCursor, setNextCursor] = useState<FilingWorkerData["nextCursor"]>(initialData?.nextCursor ?? null);
   const [paging, setPaging] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialData && !initialError);
   const [draft, setDraft] = useState<FilingEntry | null | undefined>(undefined);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError);
   const [message, setMessage] = useState("");
   const endpoint = `/api/manager/gold/workers/${workerId}/${afterPolish ? "post-polish" : prePolish ? "pre-polish" : "filing"}`;
 
   useEffect(() => {
+    if (initialData || initialError) return;
     const controller = new AbortController();
     async function load() {
       try {
@@ -368,7 +366,7 @@ export default function FilingWorker({ workerId, prePolish: beforePolish = false
     }
     void load();
     return () => controller.abort();
-  }, [afterPolish, endpoint]);
+  }, [afterPolish, endpoint, initialData, initialError]);
 
   useEffect(() => {
     if (!afterPolish || loading) return;
@@ -380,11 +378,11 @@ export default function FilingWorker({ workerId, prePolish: beforePolish = false
     if (nextCursor === null || paging) return;
     setPaging(true); setError("");
     try {
-      const response = await fetch(`${endpoint}?before=${nextCursor}`, { cache: "no-store" });
+      const response = await fetch(`${endpoint}?before=${encodeURIComponent(nextCursor)}`, { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Unable to load older job cards.");
       setEntries(current => [...new Map([...data.entries as FilingEntry[], ...current].map(card => [card.id, card])).values()]);
-      setNextCursor(data.nextCursor);
+      setNextCursor(data.nextCursor ?? null);
     } catch (error) {
       setError(error instanceof Error ? error.message : "Unable to load older job cards.");
     } finally { setPaging(false); }
@@ -446,9 +444,18 @@ export default function FilingWorker({ workerId, prePolish: beforePolish = false
     }
   }
 
-  const orderedEntries = [...entries].sort((a, b) => afterPolish
-    ? (b.sequenceNumber ?? 0) - (a.sequenceNumber ?? 0)
-    : b.createdAt.localeCompare(a.createdAt));
+  const orderedEntries = useMemo(() => [...entries]
+    .sort((a, b) => afterPolish
+      ? (b.sequenceNumber ?? 0) - (a.sequenceNumber ?? 0)
+      : b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+    .map(entry => {
+      const values = { given: valuesFor(entry, "given"), received: valuesFor(entry, "received") };
+      const rows = SECTIONS.flatMap(({ side }) => values[side].map(value => ({
+        side, fieldName: value.label, value: value[side],
+      })));
+      const totals = filingTotals(withHandoffWeight(rows, entry.settingHandoff), { prePolish });
+      return { entry, values, totals };
+    }), [afterPolish, entries, prePolish]);
   function renderEditor(entry: FilingEntry | null, inline = false) {
     return <JobCardEditor key={entry?.id ?? "new"} entry={entry} fields={fields} endpoint={endpoint}
       onCancel={() => setDraft(undefined)} onSaved={onSaved} onDeleted={onDeleted} hiddenFields={hiddenFields}
@@ -484,7 +491,7 @@ export default function FilingWorker({ workerId, prePolish: beforePolish = false
           </div>
           {orderedEntries.length ? (
             <div className={styles.history}>
-              {orderedEntries.map(entry => afterPolish && draft?.id === entry.id ? renderEditor(draft, true) : (
+              {orderedEntries.map(({ entry, values, totals }) => afterPolish && draft?.id === entry.id ? renderEditor(draft, true) : (
                 <article key={entry.id} id={afterPolish ? `polish-card-${entry.id}` : undefined} className={`${styles.card} ${styles.savedCard}`}>
                   <div className={styles.ledger}>
                     <div className={styles.savedMeta}>
@@ -499,22 +506,19 @@ export default function FilingWorker({ workerId, prePolish: beforePolish = false
                         </div>
                       )}
                     </div>
-                    {SECTIONS.map(({ side, title }) => {
-                      const values = valuesFor(entry, side);
-                      return (
+                    {SECTIONS.map(({ side, title }) => (
                         <section key={side} className={styles.ledgerSide} aria-label={title}>
                           <h3>{title}</h3>
-                          {side === "given" && entry.settingHandoff ? <SettingGivenDetails handoff={entry.settingHandoff}/> : values.length ? (
+                          {side === "given" && entry.settingHandoff ? <SettingGivenDetails handoff={entry.settingHandoff}/> : values[side].length ? (
                             <dl className={styles.savedValues}>
-                              {values.map(row => <div key={row.fieldId}><dt>{row.label}</dt><dd>{row[side]}{prePolish && side === "received" && fieldKey(row.label) === "item weight" && <WeightBonus value={row[side]} />}</dd></div>)}
+                              {values[side].map(row => <div key={row.fieldId}><dt>{row.label}</dt><dd>{row[side]}{prePolish && side === "received" && fieldKey(row.label) === "item weight" && <WeightBonus value={row[side]} />}</dd></div>)}
                             </dl>
                           ) : <p className={styles.emptySide}>{side === "received" ? "Awaiting received details" : "No details recorded"}</p>}
-                          <div className={styles.sideTotal}><span>Total {side === "given" ? "given" : prePolish ? "pending" : "received"}</span><strong>{formatTotal(filingTotals(entryRows(entry), { prePolish })[prePolish && side === "received" ? "pending" : side])}</strong></div>
+                          <div className={styles.sideTotal}><span>Total {side === "given" ? "given" : prePolish ? "pending" : "received"}</span><strong>{formatTotal(totals[prePolish && side === "received" ? "pending" : side])}</strong></div>
                         </section>
-                      );
-                    })}
+                    ))}
                   </div>
-                  <Wastage rows={entryRows(entry)} prePolish={prePolish} />
+                  <Wastage totals={totals} />
                 </article>
               ))}
             </div>

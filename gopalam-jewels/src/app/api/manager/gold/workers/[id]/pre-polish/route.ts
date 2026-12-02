@@ -3,7 +3,9 @@ import { MongoServerError, ObjectId } from "mongodb";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuthenticatedUser } from "@/lib/manager-auth";
 import { parseFilingRows, validateFilingEntry, validateJobCardKarat, type FilingValue } from "@/lib/manager-filing";
-import { filingCollections, resolveFilingRows, serializeFilingEntry, serializeFilingField } from "@/lib/manager-pre-polish-store";
+import { filingCollections, resolveFilingRows, serializeFilingEntry } from "@/lib/manager-pre-polish-store";
+
+import { FilingPageError, loadFilingWorkerPage } from "@/lib/manager-filing-page";
 
 type Context = { params: Promise<{ id: string }> };
 type LegacyRecord = { date?: string; givenDate?: string; receivedDate?: string; values: FilingValue[] };
@@ -14,29 +16,17 @@ class FilingSaveError extends Error {
   }
 }
 
-export async function GET(_request: NextRequest, { params }: Context) {
+export async function GET(request: NextRequest, { params }: Context) {
   const auth = await requireAuthenticatedUser();
   if (auth.response) return auth.response;
 
   try {
     const { id } = await params;
-    if (!ObjectId.isValid(id)) return NextResponse.json({ error: "Invalid worker." }, { status: 400 });
-    const { fields, entries, workers } = await filingCollections();
-    const worker = await workers.findOne({ _id: new ObjectId(id), stage: "polish" });
-    if (!worker) return NextResponse.json({ error: "Before setting polish worker not found." }, { status: 404 });
-
-    const [definitions, records] = await Promise.all([
-      fields.find({}).sort({ createdAt: 1, _id: 1 }).toArray(),
-      entries.find({ workerId: worker._id, deletedAt: { $exists: false } }).sort({ createdAt: -1, _id: -1 }).toArray(),
-    ]);
-
-    return NextResponse.json({
-      worker: { id, name: worker.name, deleted: Boolean(worker.deletedAt) },
-      fields: definitions.filter(field => !field.dropdownHiddenAt).map(serializeFilingField),
-      hiddenFields: definitions.filter(field => field.dropdownHiddenAt).map(field => field.normalizedLabel),
-      entries: records.map(serializeFilingEntry),
-    }, { headers: { "Cache-Control": "no-store" } });
-  } catch {
+    const before = request.nextUrl.searchParams.get("before");
+    const data = await loadFilingWorkerPage(id, "pre-polish", { before, includeFields: before === null });
+    return NextResponse.json(data, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    if (error instanceof FilingPageError) return NextResponse.json({ error: error.message }, { status: error.status });
     return NextResponse.json({ error: "Unable to load worker records." }, { status: 503 });
   }
 }

@@ -16,3 +16,13 @@ export function initializeManagerStorage<T>(db: Db, scope: string, initialize: (
   tasks.set(key, pending);
   return pending;
 }
+
+/** Use a versioned key so cold instances can reuse indexes prepared by a previous instance. */
+export function prepareManagerStorage(db: Db, scope: string, prepare: () => Promise<unknown>) {
+  return initializeManagerStorage(db, scope, async () => {
+    const setup = db.collection<{ _id: string; completedAt: Date }>("managerStorageSetup");
+    if (await setup.findOne({ _id: scope }, { projection: { _id: 1 } })) return;
+    await prepare();
+    await setup.updateOne({ _id: scope }, { $setOnInsert: { completedAt: new Date() } }, { upsert: true });
+  });
+}

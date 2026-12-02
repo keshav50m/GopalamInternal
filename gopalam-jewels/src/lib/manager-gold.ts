@@ -47,3 +47,6 @@ export function addGoldBalance(current: string, amount: string): string | null {
   if (total > 999999999999) return null;
   return `${Math.floor(total / 1000)}.${String(total % 1000).padStart(3, "0")}`;
 }
+
+export type GoldWorker = { id: string; name: string; stage: "filing" | "polish" | "setting"; deleted: boolean };
+export type GoldWorkspaceOverview = { openingBalance: string; balanceRevision: number; workers: GoldWorker[] };

@@ -1,4 +1,5 @@
 import { ObjectId, type ClientSession, type Collection, type WithId } from "mongodb";
+import { prepareManagerStorage } from "@/lib/manager-storage-initialization";
 import { initializeJobCardSequence } from "@/lib/jobCardSequence";
 import clientPromise from "@/lib/mongodb";
 import type { FilingEntry, FilingField, FilingRow, FilingValue } from "@/lib/manager-filing";
@@ -36,26 +37,22 @@ export type FilingDocument = {
   updatedBy: string;
 };
 
-let indexes: Promise<unknown> | null = null;
-
-export async function filingCollections() {
+export async function filingCollections({ initialize = true } = {}) {
   const client = await clientPromise;
   const db = client.db("gopalamJewels");
   const fields = db.collection<FieldDocument>("managerGoldFilingFields");
   const entries = db.collection<FilingDocument>("managerGoldFilingEntries");
   const workers = db.collection<WorkerDocument>("managerGoldWorkers");
 
-  if (!indexes) {
-    indexes = Promise.all([
-      fields.createIndex({ normalizedLabel: 1 }, { unique: true }),
-      entries.createIndex({ workerId: 1, createdAt: -1, _id: -1 }),
-    ]).then(() => initializeJobCardSequence(db, entries.collectionName, "filing")).catch(error => {
-      indexes = null;
-      throw error;
+  if (initialize) {
+    await prepareManagerStorage(db, "filing:v1", async () => {
+      await Promise.all([
+        fields.createIndex({ normalizedLabel: 1 }, { unique: true }),
+        entries.createIndex({ workerId: 1, deletedAt: 1, createdAt: -1, _id: -1 }),
+      ]);
+      await initializeJobCardSequence(db, entries.collectionName, "filing");
     });
   }
-
-  await indexes;
   return { client, fields, entries, workers };
 }
 

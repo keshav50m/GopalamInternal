@@ -2,51 +2,25 @@ import { ObjectId, type UpdateFilter } from "mongodb";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuthenticatedUser } from "@/lib/manager-auth";
 import { nextJobCardNumber } from "@/lib/jobCardSequence";
-import { cardPage, cardPageQuery } from "@/lib/manager-card-page";
-import { linkLegacyCard, settingCardsWithPostingStatus, PolishHandoffError, syncPolishHandoff } from "@/lib/manager-polish-handoff";
+import { settingCardsWithPostingStatus, PolishHandoffError, syncPolishHandoff } from "@/lib/manager-polish-handoff";
 import { filingCollections as polishCollections } from "@/lib/manager-post-polish-store";
+import { loadSettingPage, SettingPageError } from "@/lib/manager-setting-page";
 import { commonPolishWorker, hasReceivedDetails, parseSettingCard, settingItems } from "@/lib/manager-setting";
 import { settingCollections, type SettingDocument } from "@/lib/manager-setting-store";
 
 type Context = { params: Promise<{ id: string }> };
 export async function GET(request: NextRequest, { params }: Context) {
   const auth = await requireAuthenticatedUser();
-  if (auth.response) return auth.response;
-  const { id } = await params;
-  if (!ObjectId.isValid(id)) return NextResponse.json({ error: "Invalid worker." }, { status: 400 });
+  if (auth.response || !auth.user) return auth.response!;
   try {
-    const { db, workers, entries } = await settingCollections();
-    const page = cardPageQuery(request);
-    if (page.invalid) return NextResponse.json({ error: "Invalid card cursor." }, { status: 400 });
-    const workerId = new ObjectId(id);
-    const requested = request.nextUrl.searchParams.get("card");
-    const [worker, cards, roster, linkedCard] = await Promise.all([
-      workers.findOne({ _id: workerId, stage: "setting" }, { projection: { name: 1, deletedAt: 1 } }),
-      entries.find({ workerId, deletedAt: { $exists: false }, ...page.filter }).sort({ sequenceNumber: -1 }).limit(page.limit).toArray(),
-      page.filter.sequenceNumber ? [] : workers.find({ stage: "polish", deletedAt: { $exists: false } })
-        .project({ name: 1 }).sort({ name: 1 }).toArray(),
-      requested && ObjectId.isValid(requested)
-        ? entries.findOne({ _id: new ObjectId(requested), workerId, deletedAt: { $exists: false } }) : null,
-    ]);
-    if (!worker) return NextResponse.json({ error: "Setting worker not found." }, { status: 404 });
-    const { entries: records, nextCursor } = cardPage(cards);
-    if (linkedCard && !records.some(card => card._id.equals(linkedCard._id))) records.push(linkedCard);
-    if (auth.user?._id) {
-      const legacyCards = records.filter(card => !card.polishLinks && card.items?.some(item => item.sentToAfterSettingPolish && item.afterPolishWorkerId));
-      if (legacyCards.length) {
-        const polish = await polishCollections();
-        for (const card of legacyCards) {
-          card.polishLinks = await linkLegacyCard(polish, entries, card._id, auth.user._id.toHexString());
-        }
-      }
-    }
-    return NextResponse.json({
-      worker: { id, name: worker.name, deleted: Boolean(worker.deletedAt) },
-      entries: await settingCardsWithPostingStatus(records, db),
-      polishWorkers: roster.map(person => ({ id: person._id.toHexString(), name: person.name })),
-      nextCursor,
-    }, { headers: { "Cache-Control": "no-store" } });
-  } catch { return NextResponse.json({ error: "Unable to load setting job cards." }, { status: 503 }); }
+    const { id } = await params;
+    const data = await loadSettingPage(id, auth.user._id!.toHexString(), request.nextUrl.searchParams);
+    return NextResponse.json(data, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof SettingPageError ? error.message : "Unable to load setting job cards." }, {
+      status: error instanceof SettingPageError ? error.status : 503,
+    });
+  }
 }
 class SettingError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -67,10 +41,9 @@ async function mutate(request: NextRequest, { params }: Context, action: "create
     )) return NextResponse.json({ error: "Invalid polish handoff." }, { status: 400 });
     const parsed = action === "create" || action === "edit" ? parseSettingCard(body) : null;
     if (parsed && "error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
-    const { client, db, workers, entries } = await settingCollections();
+    const [{ client, db, workers, entries }, polish] = await Promise.all([settingCollections(), polishCollections()]);
     const workerId = new ObjectId(id);
     const actor = auth.user._id!.toHexString();
-    const polish = await polishCollections();
     const now = new Date();
     const record = await client.withSession(session => session.withTransaction(async () => {
       const worker = await workers.updateOne({ _id: workerId, stage: "setting", deletedAt: { $exists: false } }, { $inc: { settingWriteVersion: 1 } }, { session });
@@ -151,7 +124,7 @@ async function mutate(request: NextRequest, { params }: Context, action: "create
         ...previous, items, karats: data?.karats ?? previous.karats, afterPolishWorkerId: commonWorker,
         deletedAt: action === "delete" ? now : undefined, revision: previous.revision + 1, updatedAt: now, updatedBy: actor,
       };
-      const polishLinks = await syncPolishHandoff(polish, session, card, actor, now);
+      const polishLinks = await syncPolishHandoff(polish, session, card, actor, now, { restoreSourceCard: action === "restore" });
       const update: UpdateFilter<SettingDocument> = {
         $set: { polishLinks, updatedAt: now, updatedBy: actor,
           ...(data && { karats: card.karats }),

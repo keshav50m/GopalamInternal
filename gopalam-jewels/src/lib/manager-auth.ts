@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId, type Collection } from "mongodb";
 import clientPromise from "@/lib/mongodb";
+import { prepareManagerStorage } from "@/lib/manager-storage-initialization";
 import {
   AUTH_COOKIE_NAME,
   SESSION_MAX_AGE_SECONDS,
@@ -31,29 +32,24 @@ type RateLimitDocument = {
   expiresAt: Date;
 };
 
-let authIndexesPromise: Promise<unknown> | null = null;
-
 const getCollections = async () => {
   const client = await clientPromise;
   const db = client.db("gopalamJewels");
   return {
+    db,
     users: db.collection<UserDocument>("managerUsers"),
     rateLimits: db.collection<RateLimitDocument>("managerAuthRateLimits"),
   };
 };
 
 export const ensureAuthIndexes = async () => {
-  if (!authIndexesPromise) {
-    authIndexesPromise = getCollections().then(({ users, rateLimits }) =>
-      Promise.all([
-        users.createIndex({ username: 1 }, { unique: true, name: "username_unique" }),
-        users.createIndex({ email: 1 }, { name: "email_lookup" }),
-        rateLimits.createIndex({ key: 1 }, { unique: true, name: "rate_limit_key_unique" }),
-        rateLimits.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: "rate_limit_ttl" }),
-      ])
-    );
-  }
-  return authIndexesPromise;
+  const { db, users, rateLimits } = await getCollections();
+  return prepareManagerStorage(db, "manager-auth:v1", () => Promise.all([
+    users.createIndex({ username: 1 }, { unique: true, name: "username_unique" }),
+    users.createIndex({ email: 1 }, { name: "email_lookup" }),
+    rateLimits.createIndex({ key: 1 }, { unique: true, name: "rate_limit_key_unique" }),
+    rateLimits.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: "rate_limit_ttl" }),
+  ]));
 };
 
 export const normalizeUsername = (value: unknown) =>
@@ -96,6 +92,16 @@ export const checkRateLimit = async (key: string) => {
   return Boolean(entry?.blockedUntil && entry.blockedUntil > new Date());
 };
 
+export const checkRateLimits = async (keys: string[]) => {
+  await ensureAuthIndexes();
+  const { rateLimits } = await getCollections();
+  const blocked = await rateLimits.findOne(
+    { key: { $in: keys }, blockedUntil: { $gt: new Date() } },
+    { projection: { _id: 1 } },
+  );
+  return Boolean(blocked);
+};
+
 export const recordRateLimitFailure = async (
   key: string,
   maximumAttempts: number,
@@ -131,9 +137,9 @@ export const recordRateLimitFailure = async (
   );
 };
 
-export const clearRateLimit = async (key: string) => {
+export const clearRateLimits = async (keys: string[]) => {
   const { rateLimits } = await getCollections();
-  await rateLimits.deleteOne({ key });
+  await rateLimits.deleteMany({ key: { $in: keys } });
 };
 
 export const createSessionResponse = async (

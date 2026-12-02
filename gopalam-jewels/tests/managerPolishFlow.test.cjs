@@ -113,6 +113,32 @@ test('Setting to polish calculations, migration, posting, Undo and bounded batch
         assert.deepEqual(legacyEligible.repostableItemIds, [legacyEligible.items[0].itemId]);
         await call(post, setter, 'POST', { workerId: String(target), selections: [choose(legacyEligible)] }, 201);
         await call(polish, target, 'PATCH', { id: legacyDeleted.id, revision: legacyDeleted.revision }, 409);
+
+        // Undoing the sole source's deletion restores the original auto-deleted card exactly once.
+        const undoSource = await call(setting, setter, 'POST', { items: [make('2.5')], karats: [14] }, 201);
+        const undoPost = await call(post, setter, 'POST', {
+            workerId: String(target),
+            selections: [choose(undoSource)],
+        }, 201);
+        const originalLink = undoPost.links[0];
+        const originalPolish = (await call(polish, target, 'GET')).entries.find(card => card.id === originalLink.id);
+        const removedSource = await call(setting, setter, 'DELETE', { id: undoSource.id, revision: undoPost.entries[0].revision });
+        assert.equal((await call(polish, target, 'GET')).entries.some(card => card.id === originalLink.id), false);
+        const recoveredSource = await call(setting, setter, 'PATCH', { id: undoSource.id, revision: removedSource.revision });
+        const recoveredPolish = (await call(polish, target, 'GET')).entries.find(card => card.id === originalLink.id);
+        assert.equal(recoveredPolish.jobCardCode, originalPolish.jobCardCode);
+        assert.deepEqual(recoveredPolish.settingHandoff, originalPolish.settingHandoff);
+        assert.deepEqual(recoveredSource.repostableItemIds, []);
+        assert.ok(recoveredSource.polishLinks.some(link => link.id === originalLink.id));
+        await call(setting, setter, 'PATCH', { id: undoSource.id, revision: removedSource.revision }, 409);
+
+        // Undoing the Setting deletion still respects an explicit deletion on the polish side.
+        await call(polish, target, 'DELETE', { id: recoveredPolish.id, revision: recoveredPolish.revision });
+        const removedAgain = await call(setting, setter, 'DELETE', { id: undoSource.id, revision: recoveredSource.revision });
+        const recoveredAgain = await call(setting, setter, 'PATCH', { id: undoSource.id, revision: removedAgain.revision });
+        assert.equal((await call(polish, target, 'GET')).entries.some(card => card.id === originalLink.id), false);
+        assert.deepEqual(recoveredAgain.repostableItemIds, [undoSource.items[0].itemId]);
+
         // Posting a large batch must use a bounded number of database commands, independent of card count.
         const numbered = await client.withSession(session => session.withTransaction(() => load('@/lib/jobCardSequence').nextJobCardNumbers(db, 'setting', 30, session)));
         const now = new Date();
@@ -134,6 +160,41 @@ test('Setting to polish calculations, migration, posting, Undo and bounded batch
         const reloaded=(await call(setting,setter,'GET')).entries.find(card=>card.id===compactSource.id);
         assert.deepEqual(applied,reloaded);
         assert.equal(applied.items[0].given,compactSource.items[0].given,'posting should retain material references for memoized rendering');
+        // A normal initial polish load reads only the worker and its bounded page of cards.
+        const loadCommands=[];const onLoad=e=>loadCommands.push({name:e.commandName,collection:e.command.find});
+        client.on('commandStarted',onLoad);
+        const pageLoader=load('@/lib/manager-post-polish-page').loadPostPolishPage;
+        const firstPage=await pageLoader(String(target),String(actor),new Request('http://localhost/post-polish'));
+        client.off('commandStarted',onLoad);
+        assert.ok(firstPage.entries.length);
+        assert.deepEqual(loadCommands.map(c=>c.name),['find','find']);
+        assert.equal(loadCommands.some(c=>c.collection==='managerGoldSettingEntries'),false,'finished legacy migration must not run on every visit');
+        const moreNumbers=await client.withSession(session=>session.withTransaction(()=>load('@/lib/jobCardSequence').nextJobCardNumbers(db,'post-polish',15,session)));
+        const extraCards = moreNumbers.map(number => ({
+            _id: new ObjectId(), ...number, workerId: target, karats: [14], values: [], date: '2026-12-02',
+            revision: 1, createdAt: now, updatedAt: now, createdBy: String(actor), updatedBy: String(actor),
+        }));
+        await db.collection('managerGoldPostPolishEntries').insertMany(extraCards);
+        const thirteenth = extraCards.at(-13)._id.toHexString();
+        const normalFirstPage = await pageLoader(String(target), String(actor), new Request('http://localhost/post-polish'));
+        assert.equal(normalFirstPage.entries.length, 12);
+        const boundaryPage = await pageLoader(String(target), String(actor), new Request('http://localhost/post-polish?card=' + thirteenth));
+        assert.equal(boundaryPage.entries.filter(card => card.id === thirteenth).length, 1);
+        assert.equal(boundaryPage.nextCursor, normalFirstPage.nextCursor);
+        const linkedPage=await pageLoader(String(target),String(actor),new Request('http://localhost/post-polish?card='+firstPage.entries[0].id));
+        assert.equal(linkedPage.entries.length,13,'a deep-linked older card is included with the first page');
+        assert.ok(linkedPage.nextCursor);
+        assert.ok(linkedPage.entries.some(card=>card.id===firstPage.entries[0].id));
+        const olderPage=await pageLoader(String(target),String(actor),new Request('http://localhost/post-polish?before='+linkedPage.nextCursor));
+        assert.ok(olderPage.entries.every(card=>card.sequenceNumber<linkedPage.nextCursor));
+        await db.collection('managerGoldBalances').insertOne({key:'opening',value:'12.345',revision:3});
+        await db.collection('managerGoldManufacturingRecords').insertOne({reference:'legacy history should not load',payload:'x'.repeat(10000)});
+        const overviewCommands=[];const onOverview=e=>overviewCommands.push(e.command.find);client.on('commandStarted',onOverview);
+        const overview=await load('@/lib/manager-gold-overview').loadGoldWorkspaceOverview();
+        client.off('commandStarted',onOverview);
+        assert.equal(overview.openingBalance,'12.345');assert.equal(overview.balanceRevision,3);
+        assert.ok(overview.workers.some(worker=>worker.id===String(target)));
+        assert.deepEqual(overviewCommands.sort(),['managerGoldBalances','managerGoldWorkers']);
         const codes = await db.collection('managerGoldPostPolishEntries').distinct('jobCardCode');
         assert.equal(codes.length, await db.collection('managerGoldPostPolishEntries').countDocuments());
         const setupCommands = [];
@@ -142,6 +203,15 @@ test('Setting to polish calculations, migration, posting, Undo and bounded batch
         await load('@/lib/jobCardSequence').initializeJobCardSequence(db, 'managerGoldSettingEntries', 'setting');
         client.off('commandStarted', onSetup);
         assert.deepEqual(setupCommands, ['find'], 'a completed numbering migration must not rescan or rewrite historical cards');
+        // A separate server process can reuse the durable setup marker.
+        const otherClient = new MongoClient(process.env.MONGO_URI);
+        try {
+            await load('@/lib/manager-storage-initialization').prepareManagerStorage(otherClient.db(dbName), 'setting:v1', async () => {
+                assert.fail('prepared Setting storage should not recreate indexes on a cold instance');
+            });
+        } finally {
+            await otherClient.close();
+        }
     }
     finally {
         await db.dropDatabase();

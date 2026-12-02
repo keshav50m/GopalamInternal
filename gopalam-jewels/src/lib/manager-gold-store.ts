@@ -4,7 +4,7 @@ import type { GoldRecordInput } from "@/lib/manager-gold";
 export type RecordDocument = GoldRecordInput & {
   _id?: ObjectId; revision: number; createdAt: Date; updatedAt: Date; createdBy: string; updatedBy: string;
 };
-type BalanceDocument = { key: string; value: string; revision: number; updatedAt: Date; updatedBy: string };
+export type BalanceDocument = { key: string; value: string; revision: number; updatedAt: Date; updatedBy: string };
 let indexes: Promise<unknown> | null = null;
 export async function goldCollections() {
   const db = (await clientPromise).db("gopalamJewels");

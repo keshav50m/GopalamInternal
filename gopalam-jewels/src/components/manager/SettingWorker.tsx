@@ -4,6 +4,7 @@ import Link from "next/link";
 import { memo, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft, Plus, X } from "lucide-react";
 import { applySettingPostingUpdate, blankSettingItem, blankSettingMaterial, hasReceivedDetails, settingItems, parseSettingCard, type SettingItem, type SettingSide, type SettingCard, type SettingCardInput, type SettingPostingUpdate } from "@/lib/manager-setting";
+import type { SettingWorkerData } from "@/lib/manager-setting-page";
 import DismissibleNotice from "./DismissibleNotice";
 import manager from "@/app/manager/Manager.module.css";
 import styles from "./SettingWorker.module.css";
@@ -37,7 +38,6 @@ function Materials({ side, group, value, disabled, onChange }: {
   </section>;
 }
 
-type PolishWorker = { id: string; name: string };
 function SelectionControl({ item, number, selected, repostable, disabled, onChange }: {
   item: SettingItem; number: number; selected: boolean; repostable: boolean; disabled: boolean; onChange: (checked: boolean) => void;
 }) {
@@ -130,11 +130,16 @@ function CardEditor({ entry, onCancel, onSave, busy }: {
   </form>;
 }
 
-export default function SettingWorker({ workerId }: { workerId: string }) {
-  const [worker, setWorker] = useState<{ name: string; deleted: boolean } | null>(null);
-  const [entries, setEntries] = useState<SettingCard[]>([]);
-  const [polishWorkers, setPolishWorkers] = useState<PolishWorker[]>([]);
-  const [nextCursor, setNextCursor] = useState<number | null>(null);
+export default function SettingWorker({ workerId, cardId, initialData, initialError }: {
+  workerId: string;
+  cardId?: string;
+  initialData?: SettingWorkerData;
+  initialError: string;
+}) {
+  const worker = initialData?.worker;
+  const polishWorkers = initialData?.polishWorkers ?? [];
+  const [entries, setEntries] = useState<SettingCard[]>(initialData?.entries ?? []);
+  const [nextCursor, setNextCursor] = useState<number | null>(initialData?.nextCursor ?? null);
   const [paging, setPaging] = useState(false);
   const [selection, setSelection] = useState<Record<string, { revision: number; itemIds: string[] }>>({});
   const [destination, setDestination] = useState("");
@@ -142,33 +147,14 @@ export default function SettingWorker({ workerId }: { workerId: string }) {
   const [draft, setDraft] = useState<SettingCard | null | undefined>(undefined);
   const [deleted, setDeleted] = useState<SettingCard | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<SettingCard | null>(null);
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError);
   const [message, setMessage] = useState("");
   const endpoint = `/api/manager/gold/workers/${workerId}/setting`;
   const sortedEntries = useMemo(() => [...entries].sort((a, b) => b.sequenceNumber - a.sequenceNumber), [entries]);
   useEffect(() => {
-    const controller = new AbortController();
-    (async () => {
-      try {
-        const card = new URLSearchParams(window.location.search).get("card");
-        const url = card ? `${endpoint}?card=${encodeURIComponent(card)}` : endpoint;
-        const response = await fetch(url, { cache: "no-store", signal: controller.signal });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error);
-        if (!controller.signal.aborted) { setWorker(data.worker); setEntries(data.entries); setPolishWorkers(data.polishWorkers ?? []); setNextCursor(data.nextCursor ?? null); }
-      } catch (error) { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Unable to load setting records."); }
-      finally { if (!controller.signal.aborted) setLoading(false); }
-    })();
-    return () => controller.abort();
-  }, [endpoint]);
-
-  useEffect(() => {
-    if (loading) return;
-    const card = new URLSearchParams(window.location.search).get("card");
-    if (card) document.getElementById(`setting-card-${card}`)?.scrollIntoView({ block: "start" });
-  }, [loading]);
+    if (cardId) document.getElementById(`setting-card-${cardId.toLowerCase()}`)?.scrollIntoView({ block: "start" });
+  }, [cardId]);
 
   async function loadOlder() {
     if (nextCursor === null || paging) return;
@@ -240,7 +226,7 @@ export default function SettingWorker({ workerId }: { workerId: string }) {
   }
   return <div className={styles.page}>
     <div className={manager.workerBack}><Link href="/manager/gold?section=setting"><ArrowLeft size={16} aria-hidden="true"/>Setting workers</Link></div>
-    {loading ? <p role="status">Loading job cards…</p> : !worker ? <div className={manager.empty}><p role="alert">{error}</p><button onClick={() => window.location.reload()}>Retry</button></div> : <>
+    {!worker ? <div className={manager.empty}><p role="alert">{initialError}</p><button onClick={() => window.location.reload()}>Retry</button></div> : <>
       <div className={`${manager.workerTitle} ${styles.workerTitle}`}><div><span className={manager.eyebrow}>Gold · Setting</span><h1>{worker.name}</h1></div>{!worker.deleted && draft === undefined && <button onClick={() => { setDraft(null); setMessage(""); setError(""); }}><Plus size={16} aria-hidden="true"/>New job card</button>}</div>
       {!worker.deleted && <section className={styles.postToolbar} aria-label="Post to After setting polish">
         <label>After setting polish worker

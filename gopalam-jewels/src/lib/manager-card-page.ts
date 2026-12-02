@@ -1,7 +1,8 @@
 const PAGE_SIZE = 12;
 
-export function cardPageQuery(request: Request) {
-  const before = new URL(request.url).searchParams.get("before");
+export function cardPageQuery(query: Request | URLSearchParams) {
+  const searchParams = query instanceof URLSearchParams ? query : new URL(query.url).searchParams;
+  const before = searchParams.get("before");
   const sequence = before === null ? null : Number(before);
   return {
     invalid: sequence !== null && (!Number.isSafeInteger(sequence) || sequence < 1),

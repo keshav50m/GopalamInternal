@@ -12,6 +12,13 @@ export type FilingValue = {
   receivedPosition?: number;
 };
 export type FilingEntry = { settingHandoff?: SettingHandoff; id: string; jobCardCode?: string; sequenceNumber?: number; karats?: number[]; date: string; givenDate?: string; receivedDate?: string; values: FilingValue[]; revision: number; createdAt: string; updatedAt: string };
+export type FilingWorkerData = {
+  worker: { id: string; name: string; deleted: boolean };
+  fields: FilingField[];
+  entries: FilingEntry[];
+  hiddenFields?: string[];
+  nextCursor: number | string | null;
+};
 export type FilingSide = "given" | "received";
 export type FilingRow = { fieldName: string; value: string; side: FilingSide };
 export const FILING_ROWS_PER_SIDE = 100;

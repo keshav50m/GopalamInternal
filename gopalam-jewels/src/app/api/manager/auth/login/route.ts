@@ -1,8 +1,8 @@
 import { hash } from "bcryptjs";
 import { NextRequest, NextResponse } from "next/server";
 import {
-  checkRateLimit,
-  clearRateLimit,
+  checkRateLimits,
+  clearRateLimits,
   createSessionResponse,
   findUserByUsername,
   getRequestIp,
@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
       `login:account:${username || "empty"}`,
     ];
 
-    if ((await Promise.all(rateLimitKeys.map(checkRateLimit))).some(Boolean)) {
+    if (await checkRateLimits(rateLimitKeys)) {
       return NextResponse.json(
         { error: "Too many login attempts. Please try again later." },
         { status: 429 }
@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: INVALID_LOGIN }, { status: 401 });
     }
 
-    await Promise.all(rateLimitKeys.map(clearRateLimit));
+    await clearRateLimits(rateLimitKeys);
     return createSessionResponse(
       user,
       NextResponse.json({ success: true, role: user.role })

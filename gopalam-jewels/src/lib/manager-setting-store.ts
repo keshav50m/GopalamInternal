@@ -1,6 +1,6 @@
 import type { Db, ObjectId, WithId } from "mongodb";
 import clientPromise from "@/lib/mongodb";
-import { initializeManagerStorage } from "@/lib/manager-storage-initialization";
+import { prepareManagerStorage } from "@/lib/manager-storage-initialization";
 import { initializeJobCardSequence } from "@/lib/jobCardSequence";
 import { settingItems, type SettingCardInput, type SettingItem, type SettingSide, type PolishCardLink } from "@/lib/manager-setting";
 
@@ -23,7 +23,7 @@ export type SettingDocument = Omit<SettingCardInput, "items"> & {
 const COLLECTION = "managerGoldSettingEntries";
 export function handoffCollection(db: Db) {
   const entries = db.collection<SettingDocument>(COLLECTION);
-  const index = initializeManagerStorage(db, "setting-handoff-index", () =>
+  const index = prepareManagerStorage(db, "setting-handoff-index:v1", () =>
     entries.createIndex({ "items.afterPolishWorkerId": 1 }, { sparse: true }));
   return { entries, index };
 }
@@ -31,10 +31,10 @@ export function handoffCollection(db: Db) {
 export async function settingCollections() {
   const client = await clientPromise;
   const db = client.db("gopalamJewels");
-  const { entries, index } = handoffCollection(db);
+  const entries = db.collection<SettingDocument>(COLLECTION);
   const workers = db.collection("managerGoldWorkers");
-  await initializeManagerStorage(db, "setting", () => Promise.all([
-    index,
+  await prepareManagerStorage(db, "setting:v1", () => Promise.all([
+    handoffCollection(db).index,
     entries.createIndex({ workerId: 1, deletedAt: 1, sequenceNumber: -1 }),
     workers.createIndex({ stage: 1, deletedAt: 1, name: 1 }),
   ]).then(() => initializeJobCardSequence(db, entries.collectionName, "setting")));

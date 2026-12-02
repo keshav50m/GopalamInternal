@@ -1,5 +1,5 @@
-import { cardPage, cardPageQuery } from "@/lib/manager-card-page";
-import { postedTotals, linkLegacyHandoffs, refreshPolishHandoffTotals } from "@/lib/manager-polish-handoff";
+import { loadPostPolishPage, PolishPageError } from "@/lib/manager-post-polish-page";
+import { postedTotals } from "@/lib/manager-polish-handoff";
 import { settingItems, SETTING_HANDOFF_CALCULATION_VERSION } from "@/lib/manager-setting";
 import type { SettingDocument } from "@/lib/manager-setting-store";
 import { nextJobCardNumber } from "@/lib/jobCardSequence";
@@ -19,35 +19,16 @@ class FilingSaveError extends Error {
 
 export async function GET(request: NextRequest, { params }: Context) {
   const auth = await requireAuthenticatedUser();
-  if (auth.response) return auth.response;
-
+  if (auth.response || !auth.user) return auth.response!;
   try {
     const { id } = await params;
-    if (!ObjectId.isValid(id)) return NextResponse.json({ error: "Invalid worker." }, { status: 400 });
-    const store = await filingCollections();
-    const { entries, workers } = store;
-    const worker = await workers.findOne({ _id: new ObjectId(id), stage: "polish" });
-    if (!worker) return NextResponse.json({ error: "After setting polish worker not found." }, { status: 404 });
-
-    const page = cardPageQuery(request);
-    if (page.invalid) return NextResponse.json({ error: "Invalid card cursor." }, { status: 400 });
-    if (!page.filter.sequenceNumber && auth.user?._id) await linkLegacyHandoffs(store, id, auth.user._id.toHexString());
-    const requested = request.nextUrl.searchParams.get("card");
-    const [records, linkedCard] = await Promise.all([
-      entries.find({ workerId: worker._id, deletedAt: { $exists: false }, ...page.filter }).sort({ sequenceNumber: -1 }).limit(page.limit).toArray(),
-      requested && ObjectId.isValid(requested)
-        ? entries.findOne({ _id: new ObjectId(requested), workerId: worker._id, deletedAt: { $exists: false } }) : null,
-    ]);
-    const { entries: cards, nextCursor } = cardPage(records);
-    if (linkedCard && !cards.some(card => card._id.equals(linkedCard._id))) cards.push(linkedCard);
-    return NextResponse.json({
-      worker: { id, name: worker.name, deleted: Boolean(worker.deletedAt) },
-      fields: [],
-      entries: (await refreshPolishHandoffTotals(store, cards, auth.user!._id!.toHexString())).map(serializePolishEntry),
-      nextCursor,
-    }, { headers: { "Cache-Control": "no-store" } });
-  } catch {
-    return NextResponse.json({ error: "Unable to load worker records." }, { status: 503 });
+    return NextResponse.json(await loadPostPolishPage(id, auth.user._id!.toHexString(), request), {
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof PolishPageError ? error.message : "Unable to load worker records." }, {
+      status: error instanceof PolishPageError ? error.status : 503,
+    });
   }
 }
 
@@ -183,11 +164,13 @@ async function changeDeleted(request: NextRequest, { params }: Context, deleted:
         const cards = await sourceEntries.find({
           _id: { $in: sources.map(source => new ObjectId(source.sourceId)) }, deletedAt: { $exists: false },
         }, { session }).toArray();
+        const cardsById = new Map(cards.map(card => [card._id.toHexString(), card]));
         const items = sources.flatMap(source => {
-          const card = cards.find(card => card._id.toHexString() === source.sourceId);
+          const card = cardsById.get(source.sourceId);
           if (!card) return [];
-          return settingItems(card).filter(item => item.sentToAfterSettingPolish && ("itemIds" in source
-            ? source.itemIds.includes(item.itemId!) && item.postPolishCardId === body.id
+          const selectedIds = "itemIds" in source ? new Set(source.itemIds) : null;
+          return settingItems(card).filter(item => item.sentToAfterSettingPolish && (selectedIds
+            ? selectedIds.has(item.itemId!) && item.postPolishCardId === body.id
             : !item.postPolishCardId && item.afterPolishWorkerId === id));
         });
         if (!items.length || items.length !== settingHandoff.itemCount) {
@@ -197,7 +180,7 @@ async function changeDeleted(request: NextRequest, { params }: Context, deleted:
           throw new FilingSaveError("Source item purity changed. Post these items to a new polish card.", 409);
         }
         // Both reposting and restoring write source revisions, preventing overlap even in concurrent requests.
-        for (const card of cards) await sourceEntries.updateOne({ _id: card._id }, { $inc: { revision: 1 } }, { session });
+        await sourceEntries.updateMany({ _id: { $in: cards.map(card => card._id) } }, { $inc: { revision: 1 } }, { session });
         settingHandoff = { ...settingHandoff, ...postedTotals(items), calculationVersion: SETTING_HANDOFF_CALCULATION_VERSION };
       }
       return entries.findOneAndUpdate(selector, deleted

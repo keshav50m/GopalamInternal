@@ -1,51 +1,36 @@
 "use client";
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import Link from "next/link";
 import { Plus, UserRound, ChevronRight, Hammer, Sparkles, Gem, Trash2, X } from "lucide-react";
-import { formatGrams, milligrams } from "@/lib/manager-gold";
+import { formatGrams, milligrams, type GoldWorker, type GoldWorkspaceOverview } from "@/lib/manager-gold";
 import styles from "@/app/manager/Manager.module.css";
 import DismissibleNotice from "./DismissibleNotice";
 import rosterStyles from "./WorkerRoster.module.css";
 
 const SECTIONS = [{ id: "filing", label: "Filing", icon: Hammer }, { id: "polish", label: "Polish", icon: Sparkles }, { id: "setting", label: "Setting", icon: Gem }] as const;
 type Section = typeof SECTIONS[number]["id"];
-type Worker = { id: string; name: string; stage: Section; deleted: boolean };
+type Worker = GoldWorker;
 
-export default function GoldManufacturing() {
-  const [polishPart, setPolishPart] = useState<"before" | "after">("before");
-  const [section, setSection] = useState<Section>("filing");
-  const [workers, setWorkers] = useState<Worker[]>([]);
+export default function GoldManufacturing({ initialData, initialError = "", initialSection = "filing", initialPolishPart = "before" }: {
+  initialData: GoldWorkspaceOverview | null; initialError?: string; initialSection?: Section; initialPolishPart?: "before" | "after";
+}) {
+  const [polishPart, setPolishPart] = useState<"before" | "after">(initialPolishPart);
+  const [section, setSection] = useState<Section>(initialSection);
+  const [workers, setWorkers] = useState<Worker[]>(initialData?.workers ?? []);
   const [balance, setBalance] = useState("");
-  const [savedBalance, setSavedBalance] = useState("");
-  const [balanceRevision, setBalanceRevision] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [savedBalance, setSavedBalance] = useState(initialData?.openingBalance ?? "");
+  const [balanceRevision, setBalanceRevision] = useState(initialData?.balanceRevision ?? 0);
+  const loadFailed = !initialData;
   const [busy, setBusy] = useState(false);
   const [editBalance, setEditBalance] = useState(false);
   const [addingWorker, setAddingWorker] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError);
   const [hideDeleted, setHideDeleted] = useState(false);
+  const [deletedExpanded, setDeletedExpanded] = useState(false);
   const [message, setMessage] = useState("");
   const addButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const query = new URLSearchParams(window.location.search);
-    const requestedSection = query.get("section");
-    if (query.get("polishPart") === "after") setPolishPart("after");
-    if (requestedSection === "polish" || requestedSection === "setting") setSection(requestedSection);
-    let active = true;
-    (async () => {
-      try {
-        const responses = await Promise.all([fetch("/api/manager/gold", { cache: "no-store" }), fetch("/api/manager/gold/workers?includeDeleted=1", { cache: "no-store" })]);
-        const data = await Promise.all(responses.map(response => response.json()));
-        responses.forEach((response, index) => { if (!response.ok) throw new Error(data[index].error || "Unable to load gold workspace"); });
-        if (active) { setSavedBalance(data[0].openingBalance); setBalanceRevision(data[0].balanceRevision); setWorkers(data[1]); }
-      } catch (error) { if (active) { setLoadFailed(true); setError(error instanceof Error ? error.message : "Unable to load gold workspace"); } }
-      finally { if (active) setLoading(false); }
-    })();
-    return () => { active = false; };
-  }, []);
   async function saveBalance(event: FormEvent) {
     event.preventDefault(); setError(""); setMessage("");
     if (milligrams(balance) === null || milligrams(balance) === 0) { setError("Enter a positive amount to add with up to 3 decimal places."); return; }
@@ -59,6 +44,7 @@ export default function GoldManufacturing() {
     finally { setBusy(false); }
   }
   function selectSection(next: Section) {
+    if (next !== section) setDeletedExpanded(false);
     setSection(next); setAddingWorker(false); setName(""); setError(""); setMessage("");
     setConfirmingDelete(null);
   }
@@ -155,7 +141,7 @@ export default function GoldManufacturing() {
   }
   return <>
     <div className={`${styles.intro} ${styles.goldIntro}`}><span className={styles.eyebrow}>Gold Jewellery</span><h1>Gold manufacturing</h1></div>
-    {loading ? <p role="status">Loading gold workspace…</p> : loadFailed ? <div className={styles.empty}><p role="alert">{error}</p><button onClick={() => window.location.reload()}>Retry loading</button></div> : <>
+    {loadFailed ? <div className={styles.empty}><p role="alert">{error}</p><button onClick={() => window.location.reload()}>Retry loading</button></div> : <>
       <section className={styles.balanceBar} aria-labelledby="opening-balance">
         <div className={styles.balanceLabel}><h2 id="opening-balance">Opening gold balance</h2><span className={styles.balanceFigure}>{formatGrams(savedBalance)} <small>g</small></span></div>
         {editBalance ? <form onSubmit={saveBalance} className={styles.compactBalanceForm}><label className={styles.srOnly} htmlFor="gold-balance">Amount to add (g)</label><input id="gold-balance" aria-label="Amount to add (g)" autoFocus value={balance} onChange={event => setBalance(event.target.value)} type="number" min="0.001" step="0.001" required disabled={busy}/><button disabled={busy}>{busy ? "Adding…" : "Add balance"}</button><button type="button" className={styles.secondary} disabled={busy} onClick={() => { setBalance(""); setEditBalance(false); }}>Cancel</button></form> : <button className={styles.secondary} disabled={busy} onClick={() => { setBalance(""); setEditBalance(true); }}>Add balance</button>}
@@ -183,11 +169,11 @@ export default function GoldManufacturing() {
         ) : !addingWorker && <div className={styles.workerEmpty}><UserRound size={24} strokeWidth={1.5} aria-hidden="true"/><h3>No active {currentSection.label.toLowerCase()} workers</h3><p>Add a worker to this section</p></div>}
         {deletedWorkers.length > 0 && !hideDeleted && (
           <div className={rosterStyles.deletedSection}>
-          <details key={section} className={rosterStyles.deletedList}>
+          <details key={section} className={rosterStyles.deletedList} onToggle={event => setDeletedExpanded(event.currentTarget.open)}>
             <summary>Deleted workers <span>({deletedWorkers.length})</span></summary>
-            <ul className={rosterStyles.list}>{deletedWorkers.map(workerRow)}</ul>
+            {deletedExpanded && <ul className={rosterStyles.list}>{deletedWorkers.map(workerRow)}</ul>}
           </details>
-          <button type="button" className={rosterStyles.dismissDeleted} onClick={() => setHideDeleted(true)} aria-label="Dismiss deleted workers section"><X size={16} aria-hidden="true" /></button>
+          <button type="button" className={rosterStyles.dismissDeleted} onClick={() => { setHideDeleted(true); setDeletedExpanded(false); }} aria-label="Dismiss deleted workers section"><X size={16} aria-hidden="true" /></button>
           </div>
         )}
       </section>

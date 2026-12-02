@@ -24,9 +24,10 @@ function groupSentItems(card: WithId<SettingDocument>) {
 
 export async function syncPolishHandoff(
   store: PolishStore, session: ClientSession, card: WithId<SettingDocument>, actor: string, now: Date,
+  { restoreSourceCard = false }: { restoreSourceCard?: boolean } = {},
 ): Promise<PolishCardLink[]> {
   const groups = groupSentItems(card);
-  const batchLinks = await syncPostedCards(store, session, card, actor, now);
+  const batchLinks = await syncPostedCards(store, session, card, actor, now, restoreSourceCard);
   if (!groups.size && !card.polishLinks?.length) return batchLinks;
   const sourceId = card._id.toHexString();
   const existing = await store.entries.find({ "settingHandoff.sourceId": sourceId, "settingHandoff.sources": { $exists: false } }, { session }).toArray();
@@ -79,9 +80,12 @@ export async function linkLegacyHandoffs(store: PolishStore, workerId: string, a
     deletedAt: { $exists: false }, polishLinks: { $exists: false },
     items: { $elemMatch: { afterPolishWorkerId: workerId, sentToAfterSettingPolish: true } },
   };
+  let migrated = 0;
   for await (const { _id } of entries.find(query, { projection: { _id: 1 } }).batchSize(24)) {
     await linkLegacyCard(store, entries, _id, actor);
+    migrated += 1;
   }
+  return migrated;
 }
 
 export function linkLegacyCard(store: PolishStore, entries: Collection<SettingDocument>, id: ObjectId, actor: string) {
@@ -95,24 +99,47 @@ export function linkLegacyCard(store: PolishStore, entries: Collection<SettingDo
   }, { timeoutMS: 10000 }));
 }
 
-async function syncPostedCards(store: PolishStore, session: ClientSession, changed: WithId<SettingDocument>, actor: string, now: Date) {
+async function syncPostedCards(
+  store: PolishStore, session: ClientSession, changed: WithId<SettingDocument>, actor: string, now: Date,
+  restoreSourceCard: boolean,
+) {
   const links: PolishCardLink[] = [];
-  const batches = await store.entries.find({ "settingHandoff.sources.sourceId": changed._id.toHexString(), deletedAt: { $exists: false } }, { session }).toArray();
-  if (!batches.length) return links;
-  const sourceIds = [...new Set(batches.flatMap(batch => batch.settingHandoff!.sources!.map(source => source.sourceId)))];
-  const cards = await store.db.collection<SettingDocument>("managerGoldSettingEntries").find({
-    _id: { $in: sourceIds.filter(id => id !== changed._id.toHexString()).map(id => new ObjectId(id)) },
+  const changedId = changed._id.toHexString();
+  const active = { deletedAt: { $exists: false } };
+  const restoreIds = restoreSourceCard ? [...new Set(settingItems(changed).flatMap(item =>
+    item.sentToAfterSettingPolish && item.postPolishCardId ? [item.postPolishCardId] : [],
+  ))].map(id => new ObjectId(id)) : [];
+  // Auto-removal stores a zero item count. An explicit polish deletion must only be undone from polish.
+  const batches = await store.entries.find({
+    "settingHandoff.sources.sourceId": changedId,
+    ...(restoreIds.length ? { $or: [active, {
+      _id: { $in: restoreIds }, deletedAt: { $exists: true }, manuallyDeleted: { $ne: true },
+      "settingHandoff.itemCount": 0,
+    }] } : active),
   }, { session }).toArray();
+  if (!batches.length) return links;
+  const sourceIds = new Set(batches.flatMap(batch => batch.settingHandoff!.sources!.map(source => source.sourceId)));
+  sourceIds.delete(changedId);
+  const cards = sourceIds.size ? await store.db.collection<SettingDocument>("managerGoldSettingEntries").find({
+    _id: { $in: [...sourceIds].map(id => new ObjectId(id)) },
+  }, { session }).toArray() : [];
   const byId = new Map(cards.map(card => [card._id.toHexString(), card]));
-  byId.set(changed._id.toHexString(), changed);
+  byId.set(changedId, changed);
   const updates: AnyBulkWriteOperation<PostPolishDocument>[] = [];
   for (const batch of batches) {
+    const batchId = batch._id.toHexString();
     const sources = batch.settingHandoff!.sources!;
+    let restoredItems = false;
     const items = sources.flatMap(source => {
       const card = byId.get(source.sourceId);
       if (!card || card.deletedAt) return [];
-      return settingItems(card).filter(item => source.itemIds.includes(item.itemId!) && item.sentToAfterSettingPolish && item.postPolishCardId === batch._id.toHexString());
+      const selectedIds = new Set(source.itemIds);
+      const selected = settingItems(card).filter(item => selectedIds.has(item.itemId!) && item.sentToAfterSettingPolish && item.postPolishCardId === batchId);
+      if (source.sourceId === changedId && selected.length) restoredItems = true;
+      return selected;
     });
+    // Only reactivate a deleted batch if the restored card still supplies one of its original items.
+    if (batch.deletedAt && !restoredItems) continue;
     if (items.length !== batch.settingHandoff!.itemCount && batch.values.some(row => row.received.trim())) {
       throw new PolishHandoffError("Clear the linked polish Received details before removing posted items.");
     }
@@ -120,13 +147,14 @@ async function syncPostedCards(store: PolishStore, session: ClientSession, chang
       throw new PolishHandoffError("Posted items must retain the purity of their polish card.");
     }
     const settingHandoff = { ...batch.settingHandoff!, ...postedTotals(items), calculationVersion: SETTING_HANDOFF_CALCULATION_VERSION };
-    if (JSON.stringify(settingHandoff) !== JSON.stringify(batch.settingHandoff)) {
+    if (batch.deletedAt || JSON.stringify(settingHandoff) !== JSON.stringify(batch.settingHandoff)) {
       updates.push({ updateOne: { filter: { _id: batch._id }, update: {
         $set: { settingHandoff, updatedAt: now, updatedBy: actor, ...(!items.length && { deletedAt: now, deletedBy: actor }) },
+        ...(batch.deletedAt && { $unset: { deletedAt: "", deletedBy: "" } }),
         $inc: { revision: 1 },
       } } });
     }
-    if (items.length) links.push({ id: batch._id.toHexString(), workerId: batch.workerId.toHexString(), code: batch.jobCardCode! });
+    if (items.length) links.push({ id: batchId, workerId: batch.workerId.toHexString(), code: batch.jobCardCode! });
   }
   if (updates.length) await store.entries.bulkWrite(updates, { session });
   return links;

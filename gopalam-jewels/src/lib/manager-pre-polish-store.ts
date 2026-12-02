@@ -1,3 +1,4 @@
+import { prepareManagerStorage } from "@/lib/manager-storage-initialization";
 import { initializeJobCardSequence } from "@/lib/jobCardSequence";
 import clientPromise from "@/lib/mongodb";
 import type { FilingDocument } from "@/lib/manager-filing-store";
@@ -12,21 +13,21 @@ type FieldDocument = {
   dropdownHiddenAt?: Date;
 };
 
-let indexes: Promise<unknown> | null = null;
-
 /** Before-setting polish records use their own collections and the shared job-card format. */
-export async function filingCollections() {
+export async function filingCollections({ initialize = true } = {}) {
   const client = await clientPromise;
   const db = client.db("gopalamJewels");
   const fields = db.collection<FieldDocument>("managerGoldPrePolishFields");
   const entries = db.collection<FilingDocument>("managerGoldPrePolishEntries");
   const workers = db.collection("managerGoldWorkers");
-  if (!indexes) {
-    indexes = Promise.all([
-      fields.createIndex({ normalizedLabel: 1 }, { unique: true }),
-      entries.createIndex({ workerId: 1, createdAt: -1, _id: -1 }),
-    ]).then(() => initializeJobCardSequence(db, entries.collectionName, "pre-polish")).catch(error => { indexes = null; throw error; });
+  if (initialize) {
+    await prepareManagerStorage(db, "pre-polish:v1", async () => {
+      await Promise.all([
+        fields.createIndex({ normalizedLabel: 1 }, { unique: true }),
+        entries.createIndex({ workerId: 1, deletedAt: 1, createdAt: -1, _id: -1 }),
+      ]);
+      await initializeJobCardSequence(db, entries.collectionName, "pre-polish");
+    });
   }
-  await indexes;
   return { client, fields, entries, workers };
 }
