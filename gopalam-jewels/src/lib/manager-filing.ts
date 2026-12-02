@@ -91,13 +91,13 @@ export function validateFilingEntry(body: unknown): string | null {
 
 export function validateJobCardKarat(value: unknown): string | null {
   if (!Array.isArray(value) || value.length === 0) {
-    return "Select either 14 Karat or 18 Karat before saving.";
+    return "Select one purity: 9, 14, 18 or 22 Karat.";
   }
   if (value.length !== 1) {
-    return "Select only one purity: 14 Karat or 18 Karat.";
+    return "Select only one purity: 9, 14, 18 or 22 Karat.";
   }
-  if (value[0] !== 14 && value[0] !== 18) {
-    return "Select either 14 Karat or 18 Karat before saving.";
+  if (![9, 14, 18, 22].includes(value[0])) {
+    return "Select one purity: 9, 14, 18 or 22 Karat.";
   }
   return null;
 }

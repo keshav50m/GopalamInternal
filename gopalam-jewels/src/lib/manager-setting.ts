@@ -93,7 +93,7 @@ function parseSide(input: unknown, side: "given" | "received"): { data: SettingS
 export function parseSettingCard(input: unknown): { data: SettingCardInput } | { error: string } {
   if (!input || typeof input !== "object") return { error: "Provide a setting job card." };
   const body = input as SettingCardInput & Partial<SettingItem>;
-  if (!Array.isArray(body.karats) || body.karats.length !== 1 || ![14, 18].includes(body.karats[0])) return { error: "Select exactly one purity: 14 Karat or 18 Karat." };
+  if (!Array.isArray(body.karats) || body.karats.length !== 1 || ![9, 14, 18, 22].includes(body.karats[0])) return { error: "Select exactly one purity: 9, 14, 18 or 22 Karat." };
   if (body.afterPolishWorkerId !== undefined && (typeof body.afterPolishWorkerId !== "string" || !/^[a-f0-9]{24}$/.test(body.afterPolishWorkerId))) {
     return { error: "Choose a valid After setting polish worker." };
   }

@@ -56,7 +56,7 @@ test('blank extra items are omitted, but barcode-only rows are retained', () => 
   if ('data' in result) { assert.equal(result.data.items.length,1); assert.equal(result.data.items[0].received.diamonds[0].barcode,'0001'); }
 });
 test('setting rejects invalid purity, negative weights, fractional counts and given scrap', () => {
-  for (const karats of [[],[14,18],[22]]) assert.ok('error' in parseSettingCard({...card(),karats}));
+  for (const karats of [[],[14,18],[10]]) assert.ok('error' in parseSettingCard({...card(),karats}));
   for (const given of [{...card().items[0].given,count:'1.5'},{...card().items[0].given,grossWeight:'-1'},{...card().items[0].given,scrap:'1'},{...card().items[0].given,diamonds:[{weight:'text',pieces:'2',barcode:''}]}]) assert.ok('error' in parseSettingCard({...card(),items:[{given,received:blankSettingSide()}]}));
   assert.ok('error' in parseSettingCard({items:[blankSettingItem()],karats:[14]}));
   assert.ok('error' in parseSettingCard({...card(),items:[]}));
@@ -205,4 +205,12 @@ test('stone types and missing returns are independent for each item; negative di
   first.received.diamonds[0].weight='.950001';
   assert.equal(postedTotals([first]).diamondWeight,'-0.000001');
   assert.equal(sumWeights(['-0.000001','.000002']), '0.000001');
+});
+
+test('all four manufacturing purities save independently', () => {
+  for (const karat of [9,14,18,22]) {
+    const result = parseSettingCard({...card(),karats:[karat]});
+    assert.ok('data' in result);
+    if ('data' in result) assert.deepEqual(result.data.karats,[karat]);
+  }
 });

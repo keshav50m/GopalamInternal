@@ -135,7 +135,10 @@
 .deletedSection summary { padding-right: 48px; }
 .roster .dismissDeleted { position: absolute; top: 8px; right: 12px; min-height: 36px; padding: 8px; border: 0; background: transparent; color: #696962; }
 .roster .dismissDeleted:hover { background: #f3f3ef; color: #292925; }
-.polishParts { display: flex; gap: 8px; margin-bottom: 20px; }
-.polishParts button { background: #fff; border-color: #ddddd6; color: #55554d; }
-.polishParts button[aria-pressed=true] { background: #f1eee5; border-color: #806324; color: #6b5424; }
-.polishParts button:hover { background: #eae7dc; }
+/* Higher specificity keeps the selected stage distinct from shared button styles. */
+.polishParts { display: flex; gap: 4px; padding: 4px; margin-bottom: 20px; width: fit-content; border: 1px solid #ddddd6; border-radius: 8px; background: #eaeae4; }
+.polishParts button[aria-pressed] { min-height: 40px; padding: 8px 16px; background: transparent; border: 1px solid transparent; color: #55554d; }
+.polishParts button[aria-pressed="true"], .polishParts button[aria-pressed="true"]:hover { background: #765c25; border-color: #765c25; color: #fff; }
+.polishParts button[aria-pressed="true"]::before { content: "✓"; font-weight: 600; }
+.polishParts button[aria-pressed="false"]:hover { background: #f6f6f2; }
+.polishParts button:focus-visible { outline: 2px solid #856526; outline-offset: 2px; }

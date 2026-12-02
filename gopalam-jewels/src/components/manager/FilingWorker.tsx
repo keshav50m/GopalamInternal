@@ -252,7 +252,7 @@ function JobCardEditor({
       <header className={styles.cardHeader}>
         <h2 id={headingId}>{entry ? `Edit ${entry.jobCardCode || "job card"}` : "New job card"}</h2>
         {!prePolish && <p>Choose a saved field or type a new name beside its value.</p>}
-        <fieldset className={styles.karats}><legend>Gold purity · Select one</legend>{[14, 18].map(karat => <label key={karat}><input type="checkbox" checked={karats.includes(karat)} disabled={saving || Boolean(handoff)} onChange={event => setKarats(current => event.target.checked ? [...current, karat] : current.filter(value => value !== karat))}/>{karat} Karat</label>)}</fieldset>
+        <fieldset className={styles.karats}><legend>Gold purity · Select one</legend>{[9, 14, 18, 22].map(karat => <label key={karat}><input type="checkbox" checked={karats.includes(karat)} disabled={saving || Boolean(handoff)} onChange={event => setKarats(current => event.target.checked ? [...current, karat] : current.filter(value => value !== karat))}/>{karat} Karat</label>)}</fieldset>
       </header>
       <div className={styles.ledger}>
         {handoff ? <div className={styles.savedMeta}><CreatedAt value={entry?.createdAt} /><SettingSourceLink handoff={handoff}/></div>

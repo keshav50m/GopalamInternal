@@ -70,9 +70,11 @@ test('limit filing fields per side while allowing rows on both sides', () => {
 });
 
 test('saving a job card requires exactly one supported karat', () => {
+  assert.equal(validateJobCardKarat([9]), null);
+  assert.equal(validateJobCardKarat([22]), null);
   assert.equal(validateJobCardKarat([14]), null);
   assert.equal(validateJobCardKarat([18]), null);
-  for (const value of [undefined, null, [], [14,18], [14,14], [18,18], [22], ["14"], "18"]) {
+  for (const value of [undefined, null, [], [14,18], [14,14], [18,18], [10], ["14"], "18"]) {
     assert.ok(validateJobCardKarat(value));
   }
 });
