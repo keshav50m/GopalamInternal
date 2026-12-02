@@ -11,8 +11,12 @@ export type SettingSide = {
 export type SettingItem = { itemId?: string; postPolishCardId?: string; given: SettingSide; received: SettingSide; sentToAfterSettingPolish: boolean; afterPolishWorkerId?: string };
 export type SettingCardInput = { items: SettingItem[]; karats: number[]; afterPolishWorkerId?: string };
 export type PolishCardLink = { id: string; workerId: string; code: string };
+export type SettingPostingUpdate = {
+  id: string; revision: number; updatedAt: string; link: PolishCardLink; itemIds: string[]; repostableItemIds: string[];
+};
 export type SettingSource = { sourceId: string; workerId: string; code: string; itemIds: string[] };
-export type SettingHandoff = { sources?: SettingSource[];
+export const SETTING_HANDOFF_CALCULATION_VERSION = 2;
+export type SettingHandoff = { sources?: SettingSource[]; calculationVersion?: number;
   sourceId: string; workerId: string; code: string;
   itemCount: number; grossWeight: string; colorStoneWeight: string; diamondWeight: string;
 };
@@ -27,6 +31,18 @@ export type SettingCard = SettingCardInput & {
   createdAt: string;
   updatedAt: string;
 };
+/** Apply the small posting response without replacing already loaded material data. */
+export function applySettingPostingUpdate(card: SettingCard, update: SettingPostingUpdate): SettingCard {
+  const selected = new Set(update.itemIds);
+  return {
+    ...card, revision: update.revision, updatedAt: update.updatedAt, repostableItemIds: update.repostableItemIds,
+    polishLinks: [...(card.polishLinks ?? []), update.link],
+    items: card.items.map(item => selected.has(item.itemId!) ? {
+      ...item, sentToAfterSettingPolish: true, afterPolishWorkerId: update.link.workerId, postPolishCardId: update.link.id,
+    } : item),
+  };
+}
+
 export const blankSettingMaterial = (): SettingMaterial => ({ weight: "", pieces: "", barcode: "", name: "", size: "" });
 export function blankSettingSide(): SettingSide {
   return { item: "", sku: { name: "", count: "" }, count: "", grossWeight: "", colorStones: [blankSettingMaterial()], diamonds: [blankSettingMaterial()], scrap: "" };
@@ -119,24 +135,34 @@ export function hasReceivedDetails(item: SettingItem) {
     || [...side.colorStones, ...side.diamonds].some(row => row.weight.trim() || row.pieces.trim() || row.barcode.trim() || row.name?.trim() || row.size?.trim()));
 }
 
-/** Exact six-decimal arithmetic for validated Setting weights. */
-export function sumWeights(weights: string[]) {
-  let units = BigInt(0);
-  for (const weight of weights) {
-    const [whole = "", fraction = ""] = weight.trim().split(".");
-    units += BigInt((whole + fraction.padEnd(6, "0")) || "0");
-  }
-  const digits = units.toString().padStart(7, "0");
-  const fraction = digits.slice(-6).replace(/0+$/, "");
-  return fraction ? `${digits.slice(0, -6)}.${fraction}` : digits.slice(0, -6);
+/** Exact six-decimal arithmetic for validated Setting weights, including net differences. */
+function weightUnits(weight: string) {
+  const [whole = "", fraction = ""] = weight.trim().split(".");
+  return BigInt((whole + fraction.padEnd(6, "0")) || "0");
 }
 
-/** Polish receives only the materials recorded on Setting's Received side. */
+function formatWeight(units: bigint) {
+  const negative = units < BigInt(0);
+  const digits = (negative ? -units : units).toString().padStart(7, "0");
+  const fraction = digits.slice(-6).replace(/0+$/, "");
+  return `${negative ? "-" : ""}${digits.slice(0, -6)}${fraction ? `.${fraction}` : ""}`;
+}
+
+export function sumWeights(weights: string[]) {
+  return formatWeight(weights.reduce((units, weight) => units + weightUnits(weight), BigInt(0)));
+}
+
+/** Each item's stones sent to polish are Given minus returned Received stones; blanks contribute zero. */
 export function postedTotals(items: SettingItem[]) {
+  function netMaterial(group: "colorStones" | "diamonds") {
+    return formatWeight(items.reduce((total, item) => total
+      + weightUnits(sumWeights(item.given[group].map(row => row.weight)))
+      - weightUnits(sumWeights(item.received[group].map(row => row.weight))), BigInt(0)));
+  }
   return {
     itemCount: items.length,
     grossWeight: sumWeights(items.map(item => item.received.grossWeight)),
-    colorStoneWeight: sumWeights(items.flatMap(item => item.received.colorStones.map(row => row.weight))),
-    diamondWeight: sumWeights(items.flatMap(item => item.received.diamonds.map(row => row.weight))),
+    colorStoneWeight: netMaterial("colorStones"),
+    diamondWeight: netMaterial("diamonds"),
   };
 }

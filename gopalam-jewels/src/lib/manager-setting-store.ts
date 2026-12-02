@@ -1,5 +1,6 @@
 import type { Db, ObjectId, WithId } from "mongodb";
 import clientPromise from "@/lib/mongodb";
+import { initializeManagerStorage } from "@/lib/manager-storage-initialization";
 import { initializeJobCardSequence } from "@/lib/jobCardSequence";
 import { settingItems, type SettingCardInput, type SettingItem, type SettingSide, type PolishCardLink } from "@/lib/manager-setting";
 
@@ -20,24 +21,23 @@ export type SettingDocument = Omit<SettingCardInput, "items"> & {
   deletedBy?: string;
 };
 const COLLECTION = "managerGoldSettingEntries";
-let handoffIndex: Promise<string> | null = null;
 export function handoffCollection(db: Db) {
   const entries = db.collection<SettingDocument>(COLLECTION);
-  handoffIndex ??= entries.createIndex({ "items.afterPolishWorkerId": 1 }, { sparse: true }).catch(error => {
-    handoffIndex = null;
-    throw error;
-  });
-  return { entries, index: handoffIndex };
+  const index = initializeManagerStorage(db, "setting-handoff-index", () =>
+    entries.createIndex({ "items.afterPolishWorkerId": 1 }, { sparse: true }));
+  return { entries, index };
 }
 
-let indexes: Promise<unknown> | null = null;
 export async function settingCollections() {
   const client = await clientPromise;
   const db = client.db("gopalamJewels");
   const { entries, index } = handoffCollection(db);
   const workers = db.collection("managerGoldWorkers");
-  if (!indexes) indexes = Promise.all([index, entries.createIndex({ workerId: 1, sequenceNumber: -1 })]).then(() => initializeJobCardSequence(db, entries.collectionName, "setting")).catch(error => { indexes = null; throw error; });
-  await indexes;
+  await initializeManagerStorage(db, "setting", () => Promise.all([
+    index,
+    entries.createIndex({ workerId: 1, deletedAt: 1, sequenceNumber: -1 }),
+    workers.createIndex({ stage: 1, deletedAt: 1, name: 1 }),
+  ]).then(() => initializeJobCardSequence(db, entries.collectionName, "setting")));
   return { client, db, entries, workers };
 }
 export function serializeSettingCard(entry: WithId<SettingDocument>) {

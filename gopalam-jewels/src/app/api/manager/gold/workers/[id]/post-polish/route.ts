@@ -1,6 +1,6 @@
 import { cardPage, cardPageQuery } from "@/lib/manager-card-page";
-import { postedTotals, linkLegacyHandoffs } from "@/lib/manager-polish-handoff";
-import { settingItems } from "@/lib/manager-setting";
+import { postedTotals, linkLegacyHandoffs, refreshPolishHandoffTotals } from "@/lib/manager-polish-handoff";
+import { settingItems, SETTING_HANDOFF_CALCULATION_VERSION } from "@/lib/manager-setting";
 import type { SettingDocument } from "@/lib/manager-setting-store";
 import { nextJobCardNumber } from "@/lib/jobCardSequence";
 import { MongoServerError, ObjectId } from "mongodb";
@@ -43,7 +43,7 @@ export async function GET(request: NextRequest, { params }: Context) {
     return NextResponse.json({
       worker: { id, name: worker.name, deleted: Boolean(worker.deletedAt) },
       fields: [],
-      entries: cards.map(serializePolishEntry),
+      entries: (await refreshPolishHandoffTotals(store, cards, auth.user!._id!.toHexString())).map(serializePolishEntry),
       nextCursor,
     }, { headers: { "Cache-Control": "no-store" } });
   } catch {
@@ -198,7 +198,7 @@ async function changeDeleted(request: NextRequest, { params }: Context, deleted:
         }
         // Both reposting and restoring write source revisions, preventing overlap even in concurrent requests.
         for (const card of cards) await sourceEntries.updateOne({ _id: card._id }, { $inc: { revision: 1 } }, { session });
-        settingHandoff = { ...settingHandoff, ...postedTotals(items) };
+        settingHandoff = { ...settingHandoff, ...postedTotals(items), calculationVersion: SETTING_HANDOFF_CALCULATION_VERSION };
       }
       return entries.findOneAndUpdate(selector, deleted
         ? { $set: { deletedAt: new Date(), deletedBy: auth.user._id!.toHexString(), manuallyDeleted: true }, $inc: { revision: 1 } }

@@ -92,28 +92,30 @@ test('polish eligibility needs received details and item identity survives edits
 });
 
 
-test('polish totals sum every Received material row independently and ignore Given materials and pieces', () => {
+test('polish totals subtract returned stones per item while gross remains Received gross weight', () => {
   const first = blankSettingItem(), second = blankSettingItem();
   first.given.grossWeight = '99';
-  first.given.colorStones[0].weight = '55';
-  first.given.diamonds[0].weight = '44';
+  first.given.colorStones = [{weight:'.5',pieces:'1',barcode:'G1'},{weight:'.000002',pieces:'1',barcode:'G2'}];
+  first.given.diamonds[0].weight = '1.25';
   first.received.grossWeight = '.970';
   first.received.colorStones = [{weight:'.17',pieces:'1',barcode:'0001'},{weight:'.000001',pieces:'10',barcode:'C2'}];
   first.received.diamonds = [{weight:'.014',pieces:'4',barcode:'D87'}];
   first.received.scrap = '5';
+  second.given.colorStones[0].weight = '.4';
+  second.given.diamonds[0].weight = '1.1';
   second.received.grossWeight = '2.1';
   second.received.colorStones = [{weight:'.2',pieces:'99',barcode:'C3'}];
   second.received.diamonds = [{weight:'.95',pieces:'65',barcode:'D48'},{weight:'.000009',pieces:'1',barcode:'D2'}];
-  assert.deepEqual(postedTotals([first,second]), {itemCount:2,grossWeight:'3.07',colorStoneWeight:'0.370001',diamondWeight:'0.964009'});
+  assert.deepEqual(postedTotals([first,second]), {itemCount:2,grossWeight:'3.07',colorStoneWeight:'0.530001',diamondWeight:'1.385991'});
 });
 
-test('blank Received weights never fall back to Given and precision survives many rows', () => {
+test('blank or zero returned weights retain Given stones and precision survives many rows', () => {
   const item = blankSettingItem();
   item.given.colorStones[0].weight = '.17';
   item.given.diamonds[0].weight = '.014';
-  assert.deepEqual(postedTotals([item]), {itemCount:1,grossWeight:'0',colorStoneWeight:'0',diamondWeight:'0'});
+  assert.deepEqual(postedTotals([item]), {itemCount:1,grossWeight:'0',colorStoneWeight:'0.17',diamondWeight:'0.014'});
   item.received.diamonds[0] = {weight:'0',pieces:'4',barcode:'D87'};
-  assert.equal(postedTotals([item]).diamondWeight, '0');
+  assert.equal(postedTotals([item]).diamondWeight, '0.014');
   assert.equal(sumWeights(Array.from({length:1000},()=>'.000001')), '0.001');
 });
 
@@ -136,7 +138,7 @@ test('material name and size survive save, normalization and edits on both sides
         assert.deepEqual(edited.data.items[0][side][group][0], {weight:'.125',pieces:'4',barcode:'000123',name:'Ruby',size:'3 x 4 mm'});
       }
     }
-    assert.equal(postedTotals(parsed.data.items).diamondWeight,'0.125');
+    assert.equal(postedTotals(parsed.data.items).diamondWeight,'0');
   }
 });
 
@@ -165,4 +167,19 @@ test('material name and size reject invalid types and excessive lengths', () => 
     Object.assign(item.given.diamonds[0],attributes);
     assert.ok('error' in parseSettingCard({items:[item],karats:[14]}));
   }
+});
+
+
+test('stone types and missing returns are independent for each item; negative differences remain exact', () => {
+  const first = blankSettingItem(), second = blankSettingItem();
+  first.given.colorStones[0].weight='.17';
+  first.given.diamonds[0].weight='.95';
+  first.received.colorStones[0].weight='.02';
+  second.given.colorStones[0].weight='.3';
+  second.given.diamonds[0].weight='.01';
+  second.received.diamonds[0].weight='.001';
+  assert.deepEqual(postedTotals([first,second]), {itemCount:2,grossWeight:'0',colorStoneWeight:'0.45',diamondWeight:'0.959'});
+  first.received.diamonds[0].weight='.950001';
+  assert.equal(postedTotals([first]).diamondWeight,'-0.000001');
+  assert.equal(sumWeights(['-0.000001','.000002']), '0.000001');
 });

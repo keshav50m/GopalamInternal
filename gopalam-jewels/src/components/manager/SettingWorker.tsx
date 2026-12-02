@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft, Plus, X } from "lucide-react";
-import { blankSettingItem, blankSettingMaterial, hasReceivedDetails, settingItems, parseSettingCard, type SettingItem, type SettingSide, type SettingCard, type SettingCardInput } from "@/lib/manager-setting";
+import { applySettingPostingUpdate, blankSettingItem, blankSettingMaterial, hasReceivedDetails, settingItems, parseSettingCard, type SettingItem, type SettingSide, type SettingCard, type SettingCardInput, type SettingPostingUpdate } from "@/lib/manager-setting";
 import DismissibleNotice from "./DismissibleNotice";
 import manager from "@/app/manager/Manager.module.css";
 import styles from "./SettingWorker.module.css";
@@ -68,12 +68,17 @@ function SideEditor({ side, value, disabled, onChange, itemNumber, handoff }: { 
 }
 
 function SideDetails({ value, side, handoff }: { value: SettingSide; side: SideName; handoff?: ReactNode }) {
+  return <section className={styles.side}>{handoff}<SideValues value={value} side={side}/></section>;
+}
+
+// Selecting a transfer changes checkbox state, not the many saved material cells beside it.
+const SideValues = memo(function SideValues({ value, side }: { value: SettingSide; side: SideName }) {
   const scalar = [...(side === "given" ? [["Item", value.item], ["SKU name", value.sku.name], ["SKU count", value.sku.count]] : []), ["Gross weight", value.grossWeight], ...(side === "received" ? [["Scrap", value.scrap]] : [])];
-  return <section className={styles.side}>{handoff}<h3>{side === "given" ? "Given to worker" : "Received from worker"}</h3>
+  return <><h3>{side === "given" ? "Given to worker" : "Received from worker"}</h3>
     <dl className={styles.details}>{scalar.filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     {(["colorStones", "diamonds"] as const).map(group => value[group].length > 0 && <section className={styles.savedMaterials} key={group}><h4>{group === "colorStones" ? "Color stones" : "Diamonds"}</h4><table><thead><tr>{MATERIAL_FIELDS.map(field => <th scope="col" key={field.key}>{field.label}</th>)}</tr></thead><tbody>{value[group].map((row, index) => <tr key={index}>{MATERIAL_FIELDS.map(field => <td key={field.key}>{row[field.key] || "—"}</td>)}</tr>)}</tbody></table></section>)}
-  </section>;
-}
+  </>;
+});
 
 function CardEditor({ entry, onCancel, onSave, busy }: {
   entry: SettingCard | null; onCancel: () => void; onSave: (data: SettingCardInput) => Promise<void>;
@@ -142,6 +147,7 @@ export default function SettingWorker({ workerId }: { workerId: string }) {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const endpoint = `/api/manager/gold/workers/${workerId}/setting`;
+  const sortedEntries = useMemo(() => [...entries].sort((a, b) => b.sequenceNumber - a.sequenceNumber), [entries]);
   useEffect(() => {
     const controller = new AbortController();
     (async () => {
@@ -209,12 +215,15 @@ export default function SettingWorker({ workerId }: { workerId: string }) {
     try {
       const response = await fetch(`${endpoint}/post`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workerId: destination, selections: Object.entries(selection).map(([id, selected]) => ({ id, ...selected })) }),
+        body: JSON.stringify({ compact: true, workerId: destination, selections: Object.entries(selection).map(([id, selected]) => ({ id, ...selected })) }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Unable to post selected items.");
-      const saved = new Map<string, SettingCard>(data.entries.map((card: SettingCard) => [card.id, card]));
-      setEntries(current => current.map(card => saved.get(card.id) ?? card));
+      const updates = new Map<string, SettingPostingUpdate>(data.updates.map((update: SettingPostingUpdate) => [update.id, update]));
+      setEntries(current => current.map(card => {
+        const update = updates.get(card.id);
+        return update ? applySettingPostingUpdate(card, update) : card;
+      }));
       setSelection({}); setPostedLinks(data.links); setMessage("Selected items posted to After setting polish");
     } catch (error) { setError(error instanceof Error ? error.message : "Unable to post items."); }
     finally { setBusy(false); }
@@ -251,7 +260,7 @@ export default function SettingWorker({ workerId }: { workerId: string }) {
       {confirmDelete && <section className={styles.confirm} role="alertdialog" aria-label="Delete setting job card"><p>Delete {confirmDelete.jobCardCode}?</p><div className={manager.actions}><button className={manager.secondary} disabled={busy} onClick={() => setConfirmDelete(null)}>Keep job card</button><button className={manager.danger} disabled={busy} onClick={() => void changeDeleted(confirmDelete, false)}>Confirm delete</button></div></section>}
       {error && <p className={manager.error} role="alert">{error}</p>}
       <div className={styles.historyHeading}><h2>Job cards</h2><span>{entries.length} {nextCursor ? "loaded" : entries.length === 1 ? "record" : "records"}</span></div>
-      {entries.length ? [...entries].sort((a,b) => b.sequenceNumber - a.sequenceNumber).map(entry => draft?.id === entry.id
+      {entries.length ? sortedEntries.map(entry => draft?.id === entry.id
         ? <CardEditor key={entry.id} entry={draft} onSave={save} onCancel={() => setDraft(undefined)} busy={busy}/>
         : <article id={`setting-card-${entry.id}`} className={styles.card} key={entry.id}>
         <div className={styles.savedDestination}>

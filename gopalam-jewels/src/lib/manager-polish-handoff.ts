@@ -1,8 +1,8 @@
-import { ObjectId, type ClientSession, type Collection, type Db, type WithId } from "mongodb";
+import { ObjectId, type AnyBulkWriteOperation, type ClientSession, type Collection, type Db, type WithId } from "mongodb";
 import { nextJobCardNumber } from "@/lib/jobCardSequence";
-import { filingCollections } from "@/lib/manager-post-polish-store";
+import { filingCollections, type PostPolishDocument } from "@/lib/manager-post-polish-store";
 import { handoffCollection, serializeSettingCard, type SettingDocument } from "@/lib/manager-setting-store";
-import { postedTotals, settingItems, type PolishCardLink, type SettingHandoff, type SettingItem } from "@/lib/manager-setting";
+import { postedTotals, settingItems, SETTING_HANDOFF_CALCULATION_VERSION, type PolishCardLink, type SettingHandoff, type SettingItem } from "@/lib/manager-setting";
 
 type PolishStore = Awaited<ReturnType<typeof filingCollections>>;
 
@@ -45,7 +45,7 @@ export async function syncPolishHandoff(
 
   for (const [workerId, items] of groups) {
     const settingHandoff: SettingHandoff = {
-      sourceId, workerId: card.workerId.toHexString(), code: card.jobCardCode, ...postedTotals(items),
+      sourceId, workerId: card.workerId.toHexString(), code: card.jobCardCode, ...postedTotals(items), calculationVersion: SETTING_HANDOFF_CALCULATION_VERSION,
     };
     const record = byWorker.get(workerId);
     if (record?.manuallyDeleted) continue;
@@ -98,54 +98,106 @@ export function linkLegacyCard(store: PolishStore, entries: Collection<SettingDo
 async function syncPostedCards(store: PolishStore, session: ClientSession, changed: WithId<SettingDocument>, actor: string, now: Date) {
   const links: PolishCardLink[] = [];
   const batches = await store.entries.find({ "settingHandoff.sources.sourceId": changed._id.toHexString(), deletedAt: { $exists: false } }, { session }).toArray();
+  if (!batches.length) return links;
+  const sourceIds = [...new Set(batches.flatMap(batch => batch.settingHandoff!.sources!.map(source => source.sourceId)))];
+  const cards = await store.db.collection<SettingDocument>("managerGoldSettingEntries").find({
+    _id: { $in: sourceIds.filter(id => id !== changed._id.toHexString()).map(id => new ObjectId(id)) },
+  }, { session }).toArray();
+  const byId = new Map(cards.map(card => [card._id.toHexString(), card]));
+  byId.set(changed._id.toHexString(), changed);
+  const updates: AnyBulkWriteOperation<PostPolishDocument>[] = [];
   for (const batch of batches) {
     const sources = batch.settingHandoff!.sources!;
-    const cards = await store.db.collection<SettingDocument>("managerGoldSettingEntries").find({
-      _id: { $in: sources.map(source => new ObjectId(source.sourceId)) },
-    }, { session }).toArray();
     const items = sources.flatMap(source => {
-      const card = source.sourceId === changed._id.toHexString() ? changed : cards.find(card => card._id.toHexString() === source.sourceId);
+      const card = byId.get(source.sourceId);
       if (!card || card.deletedAt) return [];
       return settingItems(card).filter(item => source.itemIds.includes(item.itemId!) && item.sentToAfterSettingPolish && item.postPolishCardId === batch._id.toHexString());
     });
     if (items.length !== batch.settingHandoff!.itemCount && batch.values.some(row => row.received.trim())) {
       throw new PolishHandoffError("Clear the linked polish Received details before removing posted items.");
     }
-    if (items.length && cards.some(card => (card._id.equals(changed._id) ? changed : card).karats[0] !== batch.karats?.[0])) {
+    if (items.length && sources.some(source => { const card = byId.get(source.sourceId); return card && !card.deletedAt && card.karats[0] !== batch.karats?.[0]; })) {
       throw new PolishHandoffError("Posted items must retain the purity of their polish card.");
     }
-    const settingHandoff = { ...batch.settingHandoff!, ...postedTotals(items) };
+    const settingHandoff = { ...batch.settingHandoff!, ...postedTotals(items), calculationVersion: SETTING_HANDOFF_CALCULATION_VERSION };
     if (JSON.stringify(settingHandoff) !== JSON.stringify(batch.settingHandoff)) {
-      await store.entries.updateOne({ _id: batch._id }, {
+      updates.push({ updateOne: { filter: { _id: batch._id }, update: {
         $set: { settingHandoff, updatedAt: now, updatedBy: actor, ...(!items.length && { deletedAt: now, deletedBy: actor }) },
         $inc: { revision: 1 },
-      }, { session });
+      } } });
     }
     if (items.length) links.push({ id: batch._id.toHexString(), workerId: batch.workerId.toHexString(), code: batch.jobCardCode! });
   }
+  if (updates.length) await store.entries.bulkWrite(updates, { session });
   return links;
 }
 
-/** One batched lookup per page, including legacy links, rather than one query per item. */
-export async function settingCardsWithPostingStatus(cards: WithId<SettingDocument>[], db: Db, session?: ClientSession) {
-  const ids = [...new Set(cards.flatMap(card => settingItems(card).flatMap(item => item.postPolishCardId ? [item.postPolishCardId] : [])))];
-  const legacyIds = cards.filter(card => settingItems(card).some(item => item.sentToAfterSettingPolish && !item.postPolishCardId)).map(card => card._id.toHexString());
-  const links = ids.length || legacyIds.length ? await db.collection("managerGoldPostPolishEntries").find({
+/** Read only link metadata, and skip the query entirely for never-posted items. */
+export async function repostableSettingItems(cards: WithId<SettingDocument>[], db: Db, session?: ClientSession) {
+  const ids = new Set<string>();
+  const legacyIds = new Set<string>();
+  const itemsByCard = cards.map(card => ({ card, items: card.items ?? settingItems(card) }));
+  for (const { card, items } of itemsByCard) for (const item of items) {
+    if (!item.sentToAfterSettingPolish) continue;
+    if (item.postPolishCardId) ids.add(item.postPolishCardId);
+    else legacyIds.add(card._id.toHexString());
+  }
+  const links = ids.size || legacyIds.size ? await db.collection("managerGoldPostPolishEntries").find({
     $or: [
-      { _id: { $in: ids.map(id => new ObjectId(id)) } },
-      { "settingHandoff.sourceId": { $in: legacyIds }, "settingHandoff.sources": { $exists: false } },
+      { _id: { $in: [...ids].map(id => new ObjectId(id)) } },
+      { "settingHandoff.sourceId": { $in: [...legacyIds] }, "settingHandoff.sources": { $exists: false } },
     ],
   }, { session, projection: { _id: 1, workerId: 1, deletedAt: 1, "settingHandoff.sourceId": 1 } }).toArray() : [];
   const byId = new Map(links.map(link => [link._id.toHexString(), link]));
   const byLegacy = new Map(links.map(link => [`${link.settingHandoff?.sourceId}:${link.workerId}`, link]));
-  return cards.map(card => ({
-    ...serializeSettingCard(card),
-    repostableItemIds: settingItems(card).filter(item => {
-      if (!item.sentToAfterSettingPolish) return false;
-      const link = item.postPolishCardId ? byId.get(item.postPolishCardId)
-        : byLegacy.get(`${card._id.toHexString()}:${item.afterPolishWorkerId}`);
-      // A missing link is not evidence of deletion. Fail closed against duplicates.
-      return Boolean(link?.deletedAt);
-    }).map(item => item.itemId!),
-  }));
+  return new Map(itemsByCard.map(({ card, items }) => [card._id.toHexString(), new Set(items.flatMap((item, index) => {
+    if (!item.sentToAfterSettingPolish) return [];
+    const link = item.postPolishCardId ? byId.get(item.postPolishCardId)
+      : byLegacy.get(`${card._id.toHexString()}:${item.afterPolishWorkerId}`);
+    // A missing link is not evidence of deletion. Fail closed against duplicates.
+    return link?.deletedAt ? [item.itemId ?? `legacy-${index}`] : [];
+  }))]));
+}
+
+export async function settingCardsWithPostingStatus(cards: WithId<SettingDocument>[], db: Db, session?: ClientSession) {
+  const status = await repostableSettingItems(cards, db, session);
+  return cards.map(card => ({ ...serializeSettingCard(card), repostableItemIds: [...status.get(card._id.toHexString())!] }));
+}
+
+/** Upgrade only the displayed page's older snapshots, without scanning every worker or changing Received entries. */
+export async function refreshPolishHandoffTotals(store: PolishStore, records: WithId<PostPolishDocument>[], actor: string) {
+  const outdated = records.filter(record => record.settingHandoff && record.settingHandoff.calculationVersion !== SETTING_HANDOFF_CALCULATION_VERSION);
+  if (!outdated.length) return records;
+  const sourceIds = [...new Set(outdated.flatMap(record => {
+    const handoff = record.settingHandoff!;
+    return (handoff.sources ?? [handoff]).map(source => source.sourceId);
+  }))];
+  const cards = await store.db.collection<SettingDocument>("managerGoldSettingEntries").find({
+    _id: { $in: sourceIds.map(id => new ObjectId(id)) }, deletedAt: { $exists: false },
+  }).toArray();
+  const byId = new Map(cards.map(card => [card._id.toHexString(), card]));
+  const now = new Date();
+  const updated = outdated.map(record => {
+    const handoff = record.settingHandoff!;
+    const items = (handoff.sources ?? [handoff]).flatMap(source => {
+      const card = byId.get(source.sourceId);
+      if (!card) return [];
+      const selected = "itemIds" in source ? new Set(source.itemIds) : null;
+      return settingItems(card).filter(item => item.sentToAfterSettingPolish && (selected
+        ? selected.has(item.itemId!) && item.postPolishCardId === record._id.toHexString()
+        : !item.postPolishCardId && item.afterPolishWorkerId === record.workerId.toHexString()));
+    });
+    return { ...record, revision: record.revision + 1, updatedAt: now, updatedBy: actor,
+      settingHandoff: { ...handoff, ...postedTotals(items), calculationVersion: SETTING_HANDOFF_CALCULATION_VERSION } };
+  });
+  const result = await store.entries.bulkWrite(updated.map(record => ({ updateOne: {
+    filter: { _id: record._id, revision: record.revision - 1, deletedAt: { $exists: false } },
+    update: { $set: { settingHandoff: record.settingHandoff, updatedAt: now, updatedBy: actor }, $inc: { revision: 1 } },
+  } })));
+  if (result.matchedCount !== updated.length) {
+    // A simultaneous edit/delete wins. Read its latest result rather than returning a stale revision.
+    return store.entries.find({ _id: { $in: records.map(record => record._id) }, deletedAt: { $exists: false } }).sort({ sequenceNumber: -1 }).toArray();
+  }
+  const refreshed = new Map(updated.map(record => [record._id.toHexString(), record]));
+  return records.map(record => refreshed.get(record._id.toHexString()) ?? record);
 }

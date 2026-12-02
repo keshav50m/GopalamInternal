@@ -1,3 +1,4 @@
+import { initializeManagerStorage } from "@/lib/manager-storage-initialization";
 import { initializeJobCardSequence } from "@/lib/jobCardSequence";
 import clientPromise from "@/lib/mongodb";
 import type { WithId } from "mongodb";
@@ -20,8 +21,6 @@ export function serializePolishEntry(entry: WithId<PostPolishDocument>) {
   return { ...serializeFilingEntry(entry), settingHandoff: entry.settingHandoff };
 }
 
-let indexes: Promise<unknown> | null = null;
-
 /** After-setting polish records use their own collections and the shared job-card format. */
 export async function filingCollections() {
   const client = await clientPromise;
@@ -29,16 +28,13 @@ export async function filingCollections() {
   const fields = db.collection<FieldDocument>("managerGoldPostPolishFields");
   const entries = db.collection<PostPolishDocument>("managerGoldPostPolishEntries");
   const workers = db.collection("managerGoldWorkers");
-  if (!indexes) {
-    indexes = Promise.all([
+  await initializeManagerStorage(db, "post-polish", () => Promise.all([
       fields.createIndex({ normalizedLabel: 1 }, { unique: true }),
-      entries.createIndex({ workerId: 1, sequenceNumber: -1 }),
-      entries.createIndex({ "settingHandoff.sources.sourceId": 1 }),
+      entries.createIndex({ workerId: 1, deletedAt: 1, sequenceNumber: -1 }),
+      entries.createIndex({ "settingHandoff.sources.sourceId": 1, deletedAt: 1 }),
       entries.createIndex({ "settingHandoff.sourceId": 1, workerId: 1 }, {
         unique: true, partialFilterExpression: { "settingHandoff.sourceId": { $type: "string" } },
       }),
-    ]).then(() => initializeJobCardSequence(db, entries.collectionName, "post-polish")).catch(error => { indexes = null; throw error; });
-  }
-  await indexes;
+    ]).then(() => initializeJobCardSequence(db, entries.collectionName, "post-polish")));
   return { client, db, fields, entries, workers };
 }
