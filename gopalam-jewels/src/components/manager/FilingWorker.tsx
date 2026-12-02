@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { formatWeight } from "@/lib/manager-weight-format";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Plus, X } from "lucide-react";
 import {
@@ -66,13 +67,13 @@ function withHandoffWeight(rows: CalculationRow[], handoff?: SettingHandoff): Ca
 
 function SettingGivenDetails({ handoff }: { handoff: SettingHandoff }) {
   const rows = [
-    ["Items sent", handoff.itemCount],
+    ["Items sent", handoff.skuCount ?? handoff.itemCount],
     ["Gross weight", handoff.grossWeight],
     ["Color stone weight", handoff.colorStoneWeight],
     ["Diamond weight", handoff.diamondWeight],
   ];
   return <dl className={styles.savedValues}>
-    {rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+    {rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{name === "Items sent" ? value : formatWeight(value)}</dd></div>)}
   </dl>;
 }
 
@@ -82,7 +83,7 @@ function SettingSourceLink({ handoff }: { handoff: SettingHandoff }) {
     href={`/manager/gold/setting/${source.workerId}?card=${source.sourceId}`}>{source.code}</Link>)}</>;
 }
 
-const formatTotal = (value: number | null) => value === null ? "Check numeric values" : value.toLocaleString("en-IN", { minimumFractionDigits: 3, maximumFractionDigits: 6 });
+const formatTotal = (value: number | null) => value === null ? "Check numeric values" : formatWeight(value);
 
 function WeightBonus({ value }: { value: string }) {
   const bonus = polishWeightBonus(value);
@@ -517,7 +518,7 @@ export default function FilingWorker({ workerId, cardId, prePolish: beforePolish
                           <h3>{title}</h3>
                           {side === "given" && entry.settingHandoff ? <SettingGivenDetails handoff={entry.settingHandoff}/> : values[side].length ? (
                             <dl className={styles.savedValues}>
-                              {values[side].map(row => <div key={row.fieldId}><dt>{row.label}</dt><dd>{row[side]}{prePolish && side === "received" && fieldKey(row.label) === "item weight" && <WeightBonus value={row[side]} />}</dd></div>)}
+                              {values[side].map(row => <div key={row.fieldId}><dt>{row.label}</dt><dd>{fieldKey(row.label) === "pieces" ? row[side] : formatWeight(row[side])}{prePolish && side === "received" && fieldKey(row.label) === "item weight" && <WeightBonus value={row[side]} />}</dd></div>)}
                             </dl>
                           ) : <p className={styles.emptySide}>{side === "received" ? "Awaiting received details" : "No details recorded"}</p>}
                           <div className={styles.sideTotal}><span>Total {side === "given" ? "given" : prePolish ? "pending" : "received"}</span><strong>{formatTotal(totals[prePolish && side === "received" ? "pending" : side])}</strong></div>

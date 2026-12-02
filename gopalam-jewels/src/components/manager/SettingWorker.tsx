@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { formatWeight } from "@/lib/manager-weight-format";
 import { memo, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft, Plus, X } from "lucide-react";
 import { applySettingPostingUpdate, blankSettingItem, blankSettingMaterial, hasReceivedDetails, settingItems, parseSettingCard, type SettingItem, type SettingSide, type SettingCard, type SettingCardInput, type SettingPostingUpdate } from "@/lib/manager-setting";
@@ -78,8 +79,8 @@ function SideDetails({ value, side, handoff }: { value: SettingSide; side: SideN
 const SideValues = memo(function SideValues({ value, side }: { value: SettingSide; side: SideName }) {
   const scalar = [...(side === "given" ? [["Item", value.item], ["SKU name", value.sku.name]] : []), ["SKU count", value.sku.count], ["Gross weight", value.grossWeight], ...(side === "received" ? [["Scrap", value.scrap]] : [])];
   return <><h3>{side === "given" ? "Given to worker" : "Received from worker"}</h3>
-    <dl className={styles.details}>{scalar.filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-    {(["colorStones", "diamonds"] as const).map(group => value[group].length > 0 && <section className={styles.savedMaterials} key={group}><h4>{group === "colorStones" ? "Color stones" : "Diamonds"}</h4><table><thead><tr>{MATERIAL_FIELDS.map(field => <th scope="col" key={field.key}>{field.label}</th>)}</tr></thead><tbody>{value[group].map((row, index) => <tr key={index}>{MATERIAL_FIELDS.map(field => <td key={field.key}>{row[field.key] || "—"}</td>)}</tr>)}</tbody></table></section>)}
+    <dl className={styles.details}>{scalar.filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{label === "Gross weight" || label === "Scrap" ? formatWeight(value) : value}</dd></div>)}</dl>
+    {(["colorStones", "diamonds"] as const).map(group => value[group].length > 0 && <section className={styles.savedMaterials} key={group}><h4>{group === "colorStones" ? "Color stones" : "Diamonds"}</h4><table><thead><tr>{MATERIAL_FIELDS.map(field => <th scope="col" key={field.key}>{field.label}</th>)}</tr></thead><tbody>{value[group].map((row, index) => <tr key={index}>{MATERIAL_FIELDS.map(field => <td key={field.key}>{row[field.key] ? field.key === "weight" ? formatWeight(row[field.key]) : row[field.key] : "—"}</td>)}</tr>)}</tbody></table></section>)}
   </>;
 });
 

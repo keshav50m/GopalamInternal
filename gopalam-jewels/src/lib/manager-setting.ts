@@ -15,10 +15,10 @@ export type SettingPostingUpdate = {
   id: string; revision: number; updatedAt: string; link: PolishCardLink; itemIds: string[]; repostableItemIds: string[];
 };
 export type SettingSource = { sourceId: string; workerId: string; code: string; itemIds: string[] };
-export const SETTING_HANDOFF_CALCULATION_VERSION = 2;
+export const SETTING_HANDOFF_CALCULATION_VERSION = 3;
 export type SettingHandoff = { sources?: SettingSource[]; calculationVersion?: number;
   sourceId: string; workerId: string; code: string;
-  itemCount: number; grossWeight: string; colorStoneWeight: string; diamondWeight: string;
+  itemCount: number; skuCount?: number; grossWeight: string; colorStoneWeight: string; diamondWeight: string;
 };
 export type SettingCard = SettingCardInput & {
   id: string;
@@ -161,6 +161,7 @@ export function postedTotals(items: SettingItem[]) {
   }
   return {
     itemCount: items.length,
+    skuCount: items.reduce((count, item) => count + Number(item.given.sku.count || 0), 0),
     grossWeight: sumWeights(items.map(item => item.received.grossWeight)),
     colorStoneWeight: netMaterial("colorStones"),
     diamondWeight: netMaterial("diamonds"),

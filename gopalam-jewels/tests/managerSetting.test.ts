@@ -129,14 +129,14 @@ test('polish totals subtract returned stones per item while gross remains Receiv
   second.received.grossWeight = '2.1';
   second.received.colorStones = [{weight:'.2',pieces:'99',barcode:'C3'}];
   second.received.diamonds = [{weight:'.95',pieces:'65',barcode:'D48'},{weight:'.000009',pieces:'1',barcode:'D2'}];
-  assert.deepEqual(postedTotals([first,second]), {itemCount:2,grossWeight:'3.07',colorStoneWeight:'0.530001',diamondWeight:'1.385991'});
+  assert.deepEqual(postedTotals([first,second]), {itemCount:2,skuCount:0,grossWeight:'3.07',colorStoneWeight:'0.530001',diamondWeight:'1.385991'});
 });
 
 test('blank or zero returned weights retain Given stones and precision survives many rows', () => {
   const item = blankSettingItem();
   item.given.colorStones[0].weight = '.17';
   item.given.diamonds[0].weight = '.014';
-  assert.deepEqual(postedTotals([item]), {itemCount:1,grossWeight:'0',colorStoneWeight:'0.17',diamondWeight:'0.014'});
+  assert.deepEqual(postedTotals([item]), {itemCount:1,skuCount:0,grossWeight:'0',colorStoneWeight:'0.17',diamondWeight:'0.014'});
   item.received.diamonds[0] = {weight:'0',pieces:'4',barcode:'D87'};
   assert.equal(postedTotals([item]).diamondWeight, '0.014');
   assert.equal(sumWeights(Array.from({length:1000},()=>'.000001')), '0.001');
@@ -201,7 +201,7 @@ test('stone types and missing returns are independent for each item; negative di
   second.given.colorStones[0].weight='.3';
   second.given.diamonds[0].weight='.01';
   second.received.diamonds[0].weight='.001';
-  assert.deepEqual(postedTotals([first,second]), {itemCount:2,grossWeight:'0',colorStoneWeight:'0.45',diamondWeight:'0.959'});
+  assert.deepEqual(postedTotals([first,second]), {itemCount:2,skuCount:0,grossWeight:'0',colorStoneWeight:'0.45',diamondWeight:'0.959'});
   first.received.diamonds[0].weight='.950001';
   assert.equal(postedTotals([first]).diamondWeight,'-0.000001');
   assert.equal(sumWeights(['-0.000001','.000002']), '0.000001');
@@ -213,4 +213,9 @@ test('all four manufacturing purities save independently', () => {
     assert.ok('data' in result);
     if ('data' in result) assert.deepEqual(result.data.karats,[karat]);
   }
+});
+
+test('Items sent sums selected Given SKU counts, keeping structural item count separate', () => {
+ const a=blankSettingItem(), b=blankSettingItem(); a.given.sku.count='5'; b.given.sku.count='3'; a.received.sku.count='99';
+ assert.equal(postedTotals([a,b]).skuCount,8); assert.equal(postedTotals([a]).skuCount,5); assert.equal(postedTotals([a,b]).itemCount,2);
 });
