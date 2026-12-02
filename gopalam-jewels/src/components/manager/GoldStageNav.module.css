@@ -1,0 +1,37 @@
+/* Design craft informed by unslop by Damir Sokolovsky, CC BY 4.0. */
+.navigation {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 8px 0;
+  background: #f5f5f3;
+  border-bottom: 1px solid #ddddd6;
+}
+.navigation .stage {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #55554d;
+  font: 500 14px/20px Inter, sans-serif;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+.navigation .stage:hover { background: #eaeae4; text-decoration: none; }
+.navigation .stage[aria-current="page"], .navigation .stage[aria-pressed="true"] {
+  background: #fff;
+  border-color: #d1c7b3;
+  color: #6b5424;
+}
+.navigation .stage:focus-visible { outline: 2px solid #856526; outline-offset: 2px; }
+.navigation .stage:disabled { opacity: .55; cursor: default; }

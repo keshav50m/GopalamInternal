@@ -35,11 +35,12 @@ test('Setting to polish calculations, migration, posting, Undo and bounded batch
             assert.equal(r.status, status, JSON.stringify(data));
             return data;
         }
-        const make = weight => { const i = blankSettingItem(); i.given.item = 'Ring'; i.given.colorStones[0].weight = '.5'; i.given.diamonds[0].weight = '1.25'; i.received.grossWeight = weight; if (weight) {
+        const make = weight => { const i = blankSettingItem(); i.given.item = 'Ring'; i.given.colorStones[0].weight = '.5'; i.given.diamonds[0].weight = '1.25'; i.received.sku.count = '2'; i.received.grossWeight = weight; if (weight) {
             i.received.colorStones = [{ weight: '.17', pieces: '1', barcode: 'C1' }, { weight: '.000001', pieces: '2', barcode: 'C2' }];
             i.received.diamonds = [{ weight: '.014', pieces: '4', barcode: 'D87' }];
         } return i; };
         const a = await call(setting, setter, 'POST', { items: [make('1.5'), make('')], karats: [14] }, 201);
+        assert.equal(a.items[0].received.sku.count, '2');
         const b = await call(setting, setter, 'POST', { items: [make('2.25')], karats: [14] }, 201);
         const c = await call(setting, setter, 'POST', { items: [make('3')], karats: [18] }, 201);
         const choose = card => ({ id: card.id, revision: card.revision, itemIds: [card.items[0].itemId] });
@@ -65,6 +66,7 @@ test('Setting to polish calculations, migration, posting, Undo and bounded batch
         await call(post, setter, 'POST', { workerId: String(target), selections: [choose(a)] }, 409);
         const current = batch.entries.find(x => x.id === a.id);
         const edit = await call(setting, setter, 'PUT', { ...current, items: current.items.map((x, i) => i === 0 ? { ...x, received: { ...x.received, grossWeight: '2', diamonds: [{ weight: '.95', pieces: '65', barcode: 'D48' }] } } : x) });
+        assert.equal(edit.items[0].received.sku.count, '2');
         records = (await call(polish, target, 'GET')).entries;
         assert.equal(records.find(x => x.id === fourteen.id).settingHandoff.grossWeight, '4.25');
         assert.equal(records.find(x => x.id === fourteen.id).settingHandoff.diamondWeight, '1.536');
@@ -169,7 +171,7 @@ test('Setting to polish calculations, migration, posting, Undo and bounded batch
         assert.ok(firstPage.entries.length);
         assert.deepEqual(loadCommands.map(c=>c.name),['find','find']);
         assert.equal(loadCommands.some(c=>c.collection==='managerGoldSettingEntries'),false,'finished legacy migration must not run on every visit');
-        const moreNumbers=await client.withSession(session=>session.withTransaction(()=>load('@/lib/jobCardSequence').nextJobCardNumbers(db,'post-polish',15,session)));
+        const moreNumbers=await client.withSession(session=>session.withTransaction(()=>load('@/lib/jobCardSequence').nextJobCardNumbers(db,'post-polish',1000,session)));
         const extraCards = moreNumbers.map(number => ({
             _id: new ObjectId(), ...number, workerId: target, karats: [14], values: [], date: '2026-12-02',
             revision: 1, createdAt: now, updatedAt: now, createdBy: String(actor), updatedBy: String(actor),
@@ -181,6 +183,11 @@ test('Setting to polish calculations, migration, posting, Undo and bounded batch
         const boundaryPage = await pageLoader(String(target), String(actor), new Request('http://localhost/post-polish?card=' + thirteenth));
         assert.equal(boundaryPage.entries.filter(card => card.id === thirteenth).length, 1);
         assert.equal(boundaryPage.nextCursor, normalFirstPage.nextCursor);
+        const thousandth = extraCards[0]._id.toHexString();
+        const distantPage = await pageLoader(String(target), String(actor), new Request('http://localhost/post-polish?card=' + thousandth));
+        assert.equal(distantPage.entries.filter(card => card.id === thousandth).length, 1);
+        assert.equal(distantPage.entries.length, 13, 'a link to the 1,000th card must not load its intervening history');
+        assert.equal(distantPage.nextCursor, normalFirstPage.nextCursor);
         const linkedPage=await pageLoader(String(target),String(actor),new Request('http://localhost/post-polish?card='+firstPage.entries[0].id));
         assert.equal(linkedPage.entries.length,13,'a deep-linked older card is included with the first page');
         assert.ok(linkedPage.nextCursor);

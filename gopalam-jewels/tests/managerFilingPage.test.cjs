@@ -59,7 +59,9 @@ test("Filing and Before setting preserve ordering and legacy cards across bounde
       const ids = Array.from({ length: 25 }, () => new ObjectId());
       const firstAfterBoundary = { ...base, _id: new ObjectId(), createdAt: new Date(createdAt.getTime() - 1) };
       await entries.insertMany([
-        ...ids.map((id, index) => ({ ...base, _id: id, ...(index === 13 ? { deletedAt: createdAt } : {}) })),
+        ...ids.map((id, index) => ({ ...base, _id: id, sequenceNumber: index + 1,
+          jobCardCode: `${scope.prefix}-${String(index + 1).padStart(6, "0")}`,
+          ...(index === 13 ? { deletedAt: createdAt } : {}) })),
         firstAfterBoundary,
         { ...base, _id: new ObjectId(), workerId: otherWorkerId },
       ]);
@@ -78,6 +80,9 @@ test("Filing and Before setting preserve ordering and legacy cards across bounde
       assert.deepEqual(first.fields.map(field => field.label), ["Normal"]);
       assert.deepEqual(first.hiddenFields, ["hidden"]);
       assert.ok(first.entries.every(entry => entry.jobCardCode?.startsWith(`${scope.prefix}-`)));
+      assert.ok((await entries.indexes()).some(index =>
+        JSON.stringify(index.key) === JSON.stringify({ workerId: 1, deletedAt: 1, createdAt: -1, _id: -1 })),
+      "reading already-numbered cards must prepare the active-history index before any new write");
 
       const commands = [];
       const recordCommand = event => commands.push(event.commandName);
@@ -99,6 +104,38 @@ test("Filing and Before setting preserve ordering and legacy cards across bounde
       ]);
       assert.deepEqual(commands, ["find", "find", "find", "find"], "older pages only read the worker and card page");
       await get("invalid-cursor", 400);
+
+      // Verify every card remains reachable at scale, with bounded indexed reads.
+      const scaleWorker = new ObjectId();
+      await db.collection("managerGoldWorkers").insertOne({ _id: scaleWorker, stage: scope.stage, name: "Scale fixture" });
+      const scaleCards = Array.from({ length: 1000 }, (_, index) => ({
+        ...base, _id: new ObjectId(), workerId: scaleWorker, sequenceNumber: index + 100,
+        jobCardCode: `${scope.prefix}-${String(index + 100).padStart(6, "0")}`,
+      }));
+      await entries.insertMany(scaleCards);
+      const seen = new Set();
+      let cursor = null;
+      do {
+        const url = new URL("http://localhost/manager/worker");
+        if (cursor) url.searchParams.set("before", cursor);
+        const response = await GET(new NextRequest(url), { params: Promise.resolve({ id: String(scaleWorker) }) });
+        assert.equal(response.status, 200);
+        const page = await response.json();
+        assert.ok(page.entries.length <= 12);
+        for (const card of page.entries) {
+          assert.equal(seen.has(card.id), false, "pages must not repeat cards");
+          seen.add(card.id);
+        }
+        cursor = page.nextCursor;
+      } while (cursor);
+      assert.equal(seen.size, 1000);
+      const boundary = scaleCards[499];
+      const plan = await entries.find({ workerId: scaleWorker, deletedAt: { $exists: false }, $or: [
+        { createdAt: { $lt: boundary.createdAt } },
+        { createdAt: boundary.createdAt, _id: { $lt: boundary._id } },
+      ] }).sort({ createdAt: -1, _id: -1 }).limit(13).explain("executionStats");
+      assert.ok(plan.executionStats.totalDocsExamined <= 14, "deep pages must examine only a bounded slice of history");
+      assert.equal(/"stage":"(?:COLLSCAN|SORT)"/.test(JSON.stringify(plan.queryPlanner.winningPlan)), false);
     }
   } finally {
     try { await db.dropDatabase(); }

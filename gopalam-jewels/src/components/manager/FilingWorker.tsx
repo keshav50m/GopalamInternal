@@ -19,6 +19,8 @@ import { filingTotals, polishWeightBonus, type CalculationRow } from "@/lib/fili
 import type { SettingHandoff } from "@/lib/manager-setting";
 import DismissibleNotice from "./DismissibleNotice";
 import FilingFieldPicker from "./FilingFieldPicker";
+import GoldStageNav from "./GoldStageNav";
+import JobCardDisclosure from "./JobCardDisclosure";
 
 const SECTIONS = [
   {
@@ -323,8 +325,8 @@ function JobCardEditor({
   );
 }
 
-export default function FilingWorker({ workerId, prePolish: beforePolish = false, afterPolish = false, initialData, initialError = "" }: {
-  workerId: string; prePolish?: boolean; afterPolish?: boolean; initialData?: FilingWorkerData; initialError?: string;
+export default function FilingWorker({ workerId, cardId, prePolish: beforePolish = false, afterPolish = false, initialData, initialError = "" }: {
+  workerId: string; cardId?: string; prePolish?: boolean; afterPolish?: boolean; initialData?: FilingWorkerData; initialError?: string;
 }) {
   const prePolish = beforePolish || afterPolish;
   const polishLabel = afterPolish ? "After setting" : "Before setting";
@@ -336,6 +338,7 @@ export default function FilingWorker({ workerId, prePolish: beforePolish = false
   const [entries, setEntries] = useState<FilingEntry[]>(initialData?.entries ?? []);
   const [nextCursor, setNextCursor] = useState<FilingWorkerData["nextCursor"]>(initialData?.nextCursor ?? null);
   const [paging, setPaging] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(cardId ? [cardId.toLowerCase()] : []));
   const [loading, setLoading] = useState(!initialData && !initialError);
   const [draft, setDraft] = useState<FilingEntry | null | undefined>(undefined);
   const [error, setError] = useState(initialError);
@@ -410,6 +413,7 @@ export default function FilingWorker({ workerId, prePolish: beforePolish = false
       setFields(current => [...new Map([...current, ...savedFields].map(field => [field.id, field])).values()]);
     }
     setEntries(current => [entry, ...current.filter(item => item.id !== entry.id)]);
+    setExpanded(current => new Set(current).add(entry.id));
     setDraft(undefined);
     setMessage("Job card saved");
   }
@@ -435,6 +439,7 @@ export default function FilingWorker({ workerId, prePolish: beforePolish = false
       const restored = await response.json();
       if (!response.ok) throw new Error(restored.error || "Unable to restore job card.");
       setEntries(current => [restored, ...current.filter(item => item.id !== restored.id)]);
+      setExpanded(current => new Set(current).add(restored.id));
       setDeletedEntry(null);
       setMessage("Job card restored");
     } catch (error) {
@@ -447,15 +452,7 @@ export default function FilingWorker({ workerId, prePolish: beforePolish = false
   const orderedEntries = useMemo(() => [...entries]
     .sort((a, b) => afterPolish
       ? (b.sequenceNumber ?? 0) - (a.sequenceNumber ?? 0)
-      : b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
-    .map(entry => {
-      const values = { given: valuesFor(entry, "given"), received: valuesFor(entry, "received") };
-      const rows = SECTIONS.flatMap(({ side }) => values[side].map(value => ({
-        side, fieldName: value.label, value: value[side],
-      })));
-      const totals = filingTotals(withHandoffWeight(rows, entry.settingHandoff), { prePolish });
-      return { entry, values, totals };
-    }), [afterPolish, entries, prePolish]);
+      : b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)), [afterPolish, entries]);
   function renderEditor(entry: FilingEntry | null, inline = false) {
     return <JobCardEditor key={entry?.id ?? "new"} entry={entry} fields={fields} endpoint={endpoint}
       onCancel={() => setDraft(undefined)} onSaved={onSaved} onDeleted={onDeleted} hiddenFields={hiddenFields}
@@ -463,6 +460,7 @@ export default function FilingWorker({ workerId, prePolish: beforePolish = false
   }
   return (
     <div className={styles.page}>
+      <GoldStageNav active={prePolish ? "polish" : "filing"} polishPart={afterPolish ? "after" : "before"}/>
       <div className={managerStyles.workerBack}>
         <Link href={prePolish ? `/manager/gold?section=polish&polishPart=${afterPolish ? "after" : "before"}` : "/manager/gold"}><ArrowLeft size={16} aria-hidden="true" />{prePolish ? `${polishLabel} workers` : "Filing workers"}</Link>
       </div>
@@ -491,8 +489,16 @@ export default function FilingWorker({ workerId, prePolish: beforePolish = false
           </div>
           {orderedEntries.length ? (
             <div className={styles.history}>
-              {orderedEntries.map(({ entry, values, totals }) => afterPolish && draft?.id === entry.id ? renderEditor(draft, true) : (
-                <article key={entry.id} id={afterPolish ? `polish-card-${entry.id}` : undefined} className={`${styles.card} ${styles.savedCard}`}>
+              {orderedEntries.map(entry => afterPolish && draft?.id === entry.id ? renderEditor(draft, true) : (
+                <JobCardDisclosure key={entry.id} id={afterPolish ? `polish-card-${entry.id}` : undefined}
+                  code={entry.jobCardCode || "Job card"} createdAt={entry.createdAt} karats={entry.karats ?? []}
+                  expanded={expanded.has(entry.id)}
+                  onToggle={() => setExpanded(current => { const next = new Set(current); if (next.has(entry.id)) next.delete(entry.id); else next.add(entry.id); return next; })}>
+                  {() => {
+                    const values = { given: valuesFor(entry, "given"), received: valuesFor(entry, "received") };
+                    const rows = SECTIONS.flatMap(({ side }) => values[side].map(value => ({ side, fieldName: value.label, value: value[side] })));
+                    const totals = filingTotals(withHandoffWeight(rows, entry.settingHandoff), { prePolish });
+                    return <>
                   <div className={styles.ledger}>
                     <div className={styles.savedMeta}>
                       {entry.jobCardCode && <strong className={styles.jobCardCode}>{entry.jobCardCode}</strong>}
@@ -519,7 +525,9 @@ export default function FilingWorker({ workerId, prePolish: beforePolish = false
                     ))}
                   </div>
                   <Wastage totals={totals} />
-                </article>
+                    </>;
+                  }}
+                </JobCardDisclosure>
               ))}
             </div>
           ) : (

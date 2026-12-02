@@ -34,7 +34,9 @@ export async function loadFilingWorkerPage(
   const cursor = readCursor(before);
   const isFiling = workflow === "filing";
   const collections = isFiling ? filingCollections : prePolishCollections;
-  const store = await collections({ initialize: false });
+  // Prepare the history index once, including on read-only installations. The durable
+  // setup marker makes subsequent cold instances skip index creation and migration.
+  const store = await collections();
   const workerId = new ObjectId(id);
   const cardFilter = {
     workerId,

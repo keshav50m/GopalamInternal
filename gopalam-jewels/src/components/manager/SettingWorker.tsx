@@ -6,6 +6,8 @@ import { ArrowLeft, Plus, X } from "lucide-react";
 import { applySettingPostingUpdate, blankSettingItem, blankSettingMaterial, hasReceivedDetails, settingItems, parseSettingCard, type SettingItem, type SettingSide, type SettingCard, type SettingCardInput, type SettingPostingUpdate } from "@/lib/manager-setting";
 import type { SettingWorkerData } from "@/lib/manager-setting-page";
 import DismissibleNotice from "./DismissibleNotice";
+import GoldStageNav from "./GoldStageNav";
+import JobCardDisclosure from "./JobCardDisclosure";
 import manager from "@/app/manager/Manager.module.css";
 import styles from "./SettingWorker.module.css";
 
@@ -58,6 +60,7 @@ function SideEditor({ side, value, disabled, onChange, itemNumber, handoff }: { 
     <h3>{title}</h3>
     {side === "given" && <><label className={styles.field}>Item<input aria-label={`${context} Item`} value={value.item} maxLength={120} disabled={disabled} onChange={event => onChange({ ...value, item: event.target.value })}/></label>
     <div className={styles.sku}><span>SKU</span><input aria-label={`${context} SKU name`} placeholder="Name" value={value.sku.name} maxLength={120} disabled={disabled} onChange={event => onChange({ ...value, sku: { ...value.sku, name: event.target.value } })}/><input aria-label={`${context} SKU count`} placeholder="Count" value={value.sku.count} inputMode="numeric" maxLength={9} disabled={disabled} onChange={event => onChange({ ...value, sku: { ...value.sku, count: event.target.value } })}/></div></>}
+    {side === "received" && <label className={styles.field}>SKU count<input aria-label={`${context} SKU count`} value={value.sku.count} inputMode="numeric" maxLength={9} disabled={disabled} onChange={event => onChange({ ...value, sku: { ...value.sku, count: event.target.value } })}/></label>}
     <div className={styles.numbers}>
       <label className={styles.field}>Gross weight<input aria-label={`${context} Gross weight`} value={value.grossWeight} inputMode="decimal" maxLength={40} disabled={disabled} onChange={event => onChange({ ...value, grossWeight: event.target.value })}/></label>
     </div>
@@ -73,7 +76,7 @@ function SideDetails({ value, side, handoff }: { value: SettingSide; side: SideN
 
 // Selecting a transfer changes checkbox state, not the many saved material cells beside it.
 const SideValues = memo(function SideValues({ value, side }: { value: SettingSide; side: SideName }) {
-  const scalar = [...(side === "given" ? [["Item", value.item], ["SKU name", value.sku.name], ["SKU count", value.sku.count]] : []), ["Gross weight", value.grossWeight], ...(side === "received" ? [["Scrap", value.scrap]] : [])];
+  const scalar = [...(side === "given" ? [["Item", value.item], ["SKU name", value.sku.name]] : []), ["SKU count", value.sku.count], ["Gross weight", value.grossWeight], ...(side === "received" ? [["Scrap", value.scrap]] : [])];
   return <><h3>{side === "given" ? "Given to worker" : "Received from worker"}</h3>
     <dl className={styles.details}>{scalar.filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     {(["colorStones", "diamonds"] as const).map(group => value[group].length > 0 && <section className={styles.savedMaterials} key={group}><h4>{group === "colorStones" ? "Color stones" : "Diamonds"}</h4><table><thead><tr>{MATERIAL_FIELDS.map(field => <th scope="col" key={field.key}>{field.label}</th>)}</tr></thead><tbody>{value[group].map((row, index) => <tr key={index}>{MATERIAL_FIELDS.map(field => <td key={field.key}>{row[field.key] || "—"}</td>)}</tr>)}</tbody></table></section>)}
@@ -141,6 +144,7 @@ export default function SettingWorker({ workerId, cardId, initialData, initialEr
   const [entries, setEntries] = useState<SettingCard[]>(initialData?.entries ?? []);
   const [nextCursor, setNextCursor] = useState<number | null>(initialData?.nextCursor ?? null);
   const [paging, setPaging] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(cardId ? [cardId.toLowerCase()] : []));
   const [selection, setSelection] = useState<Record<string, { revision: number; itemIds: string[] }>>({});
   const [destination, setDestination] = useState("");
   const [postedLinks, setPostedLinks] = useState<NonNullable<SettingCard["polishLinks"]>>([]);
@@ -180,6 +184,7 @@ export default function SettingWorker({ workerId, cardId, initialData, initialEr
     try {
       const saved = await request(draft ? "PUT" : "POST", { ...data, ...(draft ? { id: draft.id, revision: draft.revision } : {}) });
       setEntries(current => [saved, ...current.filter(entry => entry.id !== saved.id)]);
+      setExpanded(current => new Set(current).add(saved.id));
       setSelection(current => { const next = { ...current }; delete next[saved.id]; return next; });
       setDraft(undefined); setMessage("Job card saved"); setDeleted(null);
     } finally { setBusy(false); }
@@ -221,10 +226,12 @@ export default function SettingWorker({ workerId, cardId, initialData, initialEr
       setEntries(current => restore ? [result, ...current.filter(card => card.id !== result.id)] : current.filter(card => card.id !== result.id));
       setSelection(current => { const next = { ...current }; delete next[entry.id]; return next; });
       setDeleted(restore ? null : result); setConfirmDelete(null); setMessage(restore ? "Job card restored" : "Job card deleted");
+      if (restore) setExpanded(current => new Set(current).add(result.id));
     } catch (error) { setError(error instanceof Error ? error.message : "Unable to update job card."); }
     finally { setBusy(false); }
   }
   return <div className={styles.page}>
+    <GoldStageNav active="setting"/>
     <div className={manager.workerBack}><Link href="/manager/gold?section=setting"><ArrowLeft size={16} aria-hidden="true"/>Setting workers</Link></div>
     {!worker ? <div className={manager.empty}><p role="alert">{initialError}</p><button onClick={() => window.location.reload()}>Retry</button></div> : <>
       <div className={`${manager.workerTitle} ${styles.workerTitle}`}><div><span className={manager.eyebrow}>Gold · Setting</span><h1>{worker.name}</h1></div>{!worker.deleted && draft === undefined && <button onClick={() => { setDraft(null); setMessage(""); setError(""); }}><Plus size={16} aria-hidden="true"/>New job card</button>}</div>
@@ -248,7 +255,11 @@ export default function SettingWorker({ workerId, cardId, initialData, initialEr
       <div className={styles.historyHeading}><h2>Job cards</h2><span>{entries.length} {nextCursor ? "loaded" : entries.length === 1 ? "record" : "records"}</span></div>
       {entries.length ? sortedEntries.map(entry => draft?.id === entry.id
         ? <CardEditor key={entry.id} entry={draft} onSave={save} onCancel={() => setDraft(undefined)} busy={busy}/>
-        : <article id={`setting-card-${entry.id}`} className={styles.card} key={entry.id}>
+        : <JobCardDisclosure id={`setting-card-${entry.id}`} key={entry.id} code={entry.jobCardCode}
+          createdAt={entry.createdAt} karats={entry.karats} expanded={expanded.has(entry.id)}
+          detail={`${entry.items.length} ${entry.items.length === 1 ? "item" : "items"}${selection[entry.id]?.itemIds.length ? ` · ${selection[entry.id].itemIds.length} selected` : ""}`}
+          onToggle={() => setExpanded(current => { const next = new Set(current); if (next.has(entry.id)) next.delete(entry.id); else next.add(entry.id); return next; })}>
+        {() => <>
         <div className={styles.savedDestination}>
           {entry.polishLinks?.map(link => <Link key={link.id}
             href={`/manager/gold/polish/after-setting/${link.workerId}?card=${link.id}`}>{link.code}</Link>)}
@@ -268,7 +279,8 @@ export default function SettingWorker({ workerId, cardId, initialData, initialEr
             </div>
           </section>
         ))}</div></div>
-      </article>) : <div className={manager.empty}><h3>No setting job cards yet</h3></div>}
+        </>}
+      </JobCardDisclosure>) : <div className={manager.empty}><h3>No setting job cards yet</h3></div>}
       {nextCursor !== null && <button type="button" className={manager.secondary} disabled={paging} onClick={() => void loadOlder()}>{paging ? "Loading…" : "Load older job cards"}</button>}
     </>}
   </div>;

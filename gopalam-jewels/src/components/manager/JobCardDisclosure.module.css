@@ -1,0 +1,31 @@
+/* Design craft informed by unslop by Damir Sokolovsky, CC BY 4.0. */
+.card { background: #fff; border: 1px solid #ddddd6; border-radius: 8px; overflow: hidden; scroll-margin-top: 72px; }
+.heading { margin: 0; font: inherit; }
+.heading .toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 0;
+  background: #fff;
+  color: #292925;
+  font: 400 13px/20px Inter, sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+.heading .toggle:hover { background: #f6f6f2; }
+.heading .toggle:focus-visible { outline: 2px solid #856526; outline-offset: -3px; }
+.heading .toggle[aria-expanded="true"] { border-bottom: 1px solid #ddddd6; }
+.chevron { flex-shrink: 0; color: #696962; }
+.toggle[aria-expanded="true"] .chevron { transform: rotate(90deg); }
+.code { font-weight: 600; color: #6b5424; }
+.toggle time, .meta { color: #696962; font-size: 12px; font-variant-numeric: tabular-nums; }
+.meta { margin-left: auto; }
+@media (max-width: 640px) {
+  .heading .toggle { display: grid; grid-template-columns: 16px repeat(2, minmax(0, 1fr)); gap: 4px 8px; padding: 12px; }
+  .toggle time { grid-column: 2 / -1; grid-row: 2; }
+  .meta { grid-column: 3; grid-row: 1; text-align: right; }
+}

@@ -18,5 +18,5 @@ export default async function Page({ params, searchParams }: {
   try { data = await loadPostPolishPage(id, user._id!.toHexString(), new Request(url)); }
   catch { error = "Unable to load job cards. Try loading again."; }
   return <ManagerFrame section="Gold · Polish after setting"><FilingWorker key={`${id}:${typeof query.card === "string" ? query.card : ""}`}
-    workerId={id} afterPolish initialData={data} initialError={error}/></ManagerFrame>;
+    workerId={id} cardId={typeof query.card === "string" ? query.card : undefined} afterPolish initialData={data} initialError={error}/></ManagerFrame>;
 }

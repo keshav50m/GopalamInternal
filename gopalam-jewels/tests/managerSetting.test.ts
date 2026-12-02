@@ -2,6 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { blankSettingSide, blankSettingItem, parseSettingCard, settingItems, hasReceivedDetails, postedTotals, sumWeights } from '../src/lib/manager-setting.ts';
 const card = () => ({ items: [{ sentToAfterSettingPolish: false, given: { ...blankSettingSide(), item:'Ring', sku:{name:'RG-1',count:'2'}, count:'2', grossWeight:'12.500', colorStones:[{weight:'.25',pieces:'3',barcode:'00123'},{weight:'0.125',pieces:'2',barcode:'CS-02'}], diamonds:[{weight:'.1',pieces:'4',barcode:'DI-01'}] }, received:blankSettingSide() }], karats:[18] });
+test('Received SKU count survives normalization and edits without changing weight totals', () => {
+  const value = card();
+  value.items[0].received.sku.count = ' 5 ';
+  value.items[0].received.grossWeight = '12.750';
+  const parsed = parseSettingCard(value);
+  assert.ok('data' in parsed);
+  if (!('data' in parsed)) return;
+  const totals = postedTotals(parsed.data.items);
+  assert.equal(parsed.data.items[0].received.sku.count, '5');
+  const items = settingItems(parsed.data);
+  items[0].received.sku.count = '0';
+  const edited = parseSettingCard({ ...parsed.data, items });
+  assert.ok('data' in edited);
+  if ('data' in edited) {
+    assert.equal(edited.data.items[0].received.sku.count, '0');
+    assert.deepEqual(postedTotals(edited.data.items), totals);
+  }
+  for (const count of ['-1', '1.5', 'count', '1000000000']) {
+    items[0].received.sku.count = count;
+    assert.ok('error' in parseSettingCard({ ...parsed.data, items }));
+  }
+});
+
 test('multiple items preserve their own materials, barcodes and given/received details', () => {
   const value = card(); value.items[0].received.scrap = '.025';
   value.items.push({...blankSettingItem(),given:{...blankSettingSide(),item:'Pendant',grossWeight:'3.5'}});

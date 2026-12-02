@@ -1,13 +1,14 @@
 "use client";
 import { FormEvent, useRef, useState } from "react";
 import Link from "next/link";
-import { Plus, UserRound, ChevronRight, Hammer, Sparkles, Gem, Trash2, X } from "lucide-react";
+import { Plus, UserRound, ChevronRight, Trash2, X } from "lucide-react";
 import { formatGrams, milligrams, type GoldWorker, type GoldWorkspaceOverview } from "@/lib/manager-gold";
 import styles from "@/app/manager/Manager.module.css";
 import DismissibleNotice from "./DismissibleNotice";
 import rosterStyles from "./WorkerRoster.module.css";
+import GoldStageNav from "./GoldStageNav";
 
-const SECTIONS = [{ id: "filing", label: "Filing", icon: Hammer }, { id: "polish", label: "Polish", icon: Sparkles }, { id: "setting", label: "Setting", icon: Gem }] as const;
+const SECTIONS = [{ id: "filing", label: "Filing" }, { id: "polish", label: "Polish" }, { id: "setting", label: "Setting" }] as const;
 type Section = typeof SECTIONS[number]["id"];
 type Worker = GoldWorker;
 
@@ -140,29 +141,19 @@ export default function GoldManufacturing({ initialData, initialError = "", init
     );
   }
   return <>
+    <GoldStageNav active={section} polishPart={polishPart} onSelect={selectSection} disabled={busy}/>
     <div className={`${styles.intro} ${styles.goldIntro}`}><span className={styles.eyebrow}>Gold Jewellery</span><h1>Gold manufacturing</h1></div>
     {loadFailed ? <div className={styles.empty}><p role="alert">{error}</p><button onClick={() => window.location.reload()}>Retry loading</button></div> : <>
       <section className={styles.balanceBar} aria-labelledby="opening-balance">
         <div className={styles.balanceLabel}><h2 id="opening-balance">Opening gold balance</h2><span className={styles.balanceFigure}>{formatGrams(savedBalance)} <small>g</small></span></div>
         {editBalance ? <form onSubmit={saveBalance} className={styles.compactBalanceForm}><label className={styles.srOnly} htmlFor="gold-balance">Amount to add (g)</label><input id="gold-balance" aria-label="Amount to add (g)" autoFocus value={balance} onChange={event => setBalance(event.target.value)} type="number" min="0.001" step="0.001" required disabled={busy}/><button disabled={busy}>{busy ? "Adding…" : "Add balance"}</button><button type="button" className={styles.secondary} disabled={busy} onClick={() => { setBalance(""); setEditBalance(false); }}>Cancel</button></form> : <button className={styles.secondary} disabled={busy} onClick={() => { setBalance(""); setEditBalance(true); }}>Add balance</button>}
       </section>
-      <div className={styles.stageTabs} role="tablist" aria-label="Gold manufacturing sections">
-        {SECTIONS.map((item, index) => <button key={item.id} type="button" role="tab" id={`tab-${item.id}`} aria-selected={section === item.id} aria-controls={`panel-${item.id}`} tabIndex={section === item.id ? 0 : -1} disabled={busy} onClick={() => selectSection(item.id)} onKeyDown={event => {
-          let target = index;
-          if (event.key === "ArrowRight") target = (index + 1) % SECTIONS.length;
-          else if (event.key === "ArrowLeft") target = (index + SECTIONS.length - 1) % SECTIONS.length;
-          else if (event.key === "Home") target = 0;
-          else if (event.key === "End") target = SECTIONS.length - 1;
-          else return;
-          event.preventDefault(); selectSection(SECTIONS[target].id); document.getElementById(`tab-${SECTIONS[target].id}`)?.focus();
-        }}><item.icon size={20} strokeWidth={1.5} aria-hidden="true"/><span>{item.label}</span></button>)}
-      </div>
       {section === "polish" && <div className={rosterStyles.polishParts} role="group" aria-label="Polish stages">
         <button type="button" aria-pressed={polishPart === "before"} disabled={busy} onClick={() => { setPolishPart("before"); setAddingWorker(false); }}>Before setting</button>
         <button type="button" aria-pressed={polishPart === "after"} disabled={busy} onClick={() => { setPolishPart("after"); setAddingWorker(false); }}>After setting</button>
       </div>}
-      <section role="tabpanel" id={`panel-${section}`} aria-labelledby={`tab-${section}`} className={`${styles.workerPanel} ${rosterStyles.roster}`}>
-        <div className={styles.workerPanelHeading}><div><h2>{section === "polish" ? `${polishPart === "after" ? "After" : "Before"} setting polish` : currentSection.label} workers</h2><p>{visibleWorkers.length} {visibleWorkers.length === 1 ? "worker" : "workers"}</p></div><button ref={addButton} type="button" disabled={busy || addingWorker} onClick={() => { setAddingWorker(true); setError(""); setMessage(""); }}><Plus size={16} aria-hidden="true"/>Add worker</button></div>
+      <section aria-labelledby="gold-workers-heading" className={`${styles.workerPanel} ${rosterStyles.roster}`}>
+        <div className={styles.workerPanelHeading}><div><h2 id="gold-workers-heading">{section === "polish" ? `${polishPart === "after" ? "After" : "Before"} setting polish` : currentSection.label} workers</h2><p>{visibleWorkers.length} {visibleWorkers.length === 1 ? "worker" : "workers"}</p></div><button ref={addButton} type="button" disabled={busy || addingWorker} onClick={() => { setAddingWorker(true); setError(""); setMessage(""); }}><Plus size={16} aria-hidden="true"/>Add worker</button></div>
         {addingWorker && <form onSubmit={saveWorker} className={styles.addWorkerForm}><label className={styles.field}>Worker name<input autoFocus name="workerName" value={name} onChange={event => setName(event.target.value)} maxLength={80} required disabled={busy} autoComplete="off"/></label><div className={styles.actions}><button disabled={busy || !name.trim()}>{busy ? "Adding…" : "Save worker"}</button><button className={styles.secondary} type="button" disabled={busy} onClick={() => { setAddingWorker(false); setName(""); setError(""); addButton.current?.focus(); }}>Cancel</button></div></form>}
         {visibleWorkers.length ? (
           <ul className={rosterStyles.list}>{visibleWorkers.map(workerRow)}</ul>
