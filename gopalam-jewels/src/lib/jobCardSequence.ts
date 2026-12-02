@@ -2,10 +2,10 @@ import { type ClientSession, type Db } from "mongodb";
 
 type Counter = { _id: string; value: number };
 type NumberedCard = { sequenceNumber?: number; jobCardCode?: string; createdAt: Date };
-export type JobCardScope = "filing" | "pre-polish" | "setting";
+export type JobCardScope = "filing" | "pre-polish" | "post-polish" | "setting";
 
 export function jobCardCode(scope: JobCardScope, sequenceNumber: number) {
-  const prefix = { filing: "FIL", "pre-polish": "POL-BS", setting: "SET" }[scope];
+  const prefix = { filing: "FIL", "pre-polish": "POL-BS", "post-polish": "POL-AS", setting: "SET" }[scope];
   return `${prefix}-${String(sequenceNumber).padStart(6, "0")}`;
 }
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { blankSettingSide, blankSettingItem, parseSettingCard, settingItems } from '../src/lib/manager-setting.ts';
-const card = () => ({ items: [{ given: { ...blankSettingSide(), item:'Ring', sku:{name:'RG-1',count:'2'}, count:'2', grossWeight:'12.500', colorStones:[{weight:'.25',pieces:'3',barcode:'00123'},{weight:'0.125',pieces:'2',barcode:'CS-02'}], diamonds:[{weight:'.1',pieces:'4',barcode:'DI-01'}] }, received:blankSettingSide() }], karats:[18] });
+import { blankSettingSide, blankSettingItem, parseSettingCard, settingItems, hasReceivedDetails, postedTotals, sumWeights } from '../src/lib/manager-setting.ts';
+const card = () => ({ items: [{ sentToAfterSettingPolish: false, given: { ...blankSettingSide(), item:'Ring', sku:{name:'RG-1',count:'2'}, count:'2', grossWeight:'12.500', colorStones:[{weight:'.25',pieces:'3',barcode:'00123'},{weight:'0.125',pieces:'2',barcode:'CS-02'}], diamonds:[{weight:'.1',pieces:'4',barcode:'DI-01'}] }, received:blankSettingSide() }], karats:[18] });
 test('multiple items preserve their own materials, barcodes and given/received details', () => {
   const value = card(); value.items[0].received.scrap = '.025';
   value.items.push({...blankSettingItem(),given:{...blankSettingSide(),item:'Pendant',grossWeight:'3.5'}});
@@ -38,4 +38,131 @@ test('setting rejects invalid purity, negative weights, fractional counts and gi
   assert.ok('error' in parseSettingCard({items:[blankSettingItem()],karats:[14]}));
   assert.ok('error' in parseSettingCard({...card(),items:[]}));
   assert.ok('error' in parseSettingCard({...card(),items:Array.from({length:101},blankSettingItem)}));
+});
+
+test('each item saves an independent explicit polish transfer checkbox and purity', () => {
+  const value = card();
+  value.items[0].sentToAfterSettingPolish = true;
+  value.items.push({...blankSettingItem(),given:{...blankSettingSide(),item:'Pendant'}});
+  const saved = parseSettingCard(value);
+  assert.ok('data' in saved);
+  if ('data' in saved) {
+    assert.deepEqual(saved.data.items.map(item=>item.sentToAfterSettingPolish),[true,false]);
+    assert.deepEqual(saved.data.karats,[18]);
+    const unchecked = parseSettingCard({...saved.data,karats:[14],items:saved.data.items.map(item=>({...item,sentToAfterSettingPolish:false}))});
+    assert.ok('data' in unchecked);
+    if ('data' in unchecked) { assert.equal(unchecked.data.items[0].sentToAfterSettingPolish,false); assert.deepEqual(unchecked.data.karats,[14]); }
+  }
+  for (const sentToAfterSettingPolish of ['true',1,null]) assert.ok('error' in parseSettingCard({...value,items:[{...value.items[0],sentToAfterSettingPolish}]}));
+  assert.ok('error' in parseSettingCard({karats:[14],items:[{...blankSettingItem(),sentToAfterSettingPolish:true}]}));
+});
+
+test('legacy checkbox defaults to false and removed UI fields remain stored through edits', () => {
+  const value = card();
+  value.items[0].received.item='Legacy return';
+  value.items[0].received.sku={name:'OLD-01',count:'2'};
+  value.items[0].received.count='2';
+  const legacy = {given:value.items[0].given,received:value.items[0].received,karats:[14]};
+  const normalized = settingItems(legacy);
+  assert.equal(normalized[0].sentToAfterSettingPolish,false);
+  const result = parseSettingCard({...legacy,items:normalized});
+  assert.ok('data' in result);
+  if ('data' in result) {
+    assert.equal(result.data.items[0].given.count,'2');
+    assert.equal(result.data.items[0].received.item,'Legacy return');
+    assert.deepEqual(result.data.items[0].received.sku,{name:'OLD-01',count:'2'});
+    assert.equal(result.data.items[0].received.count,'2');
+  }
+});
+
+
+test('polish eligibility needs received details and item identity survives edits', () => {
+  const item = blankSettingItem();
+  item.given.item = 'Ring';
+  assert.equal(hasReceivedDetails(item), false);
+  item.received.grossWeight = '0';
+  assert.equal(hasReceivedDetails(item), true);
+  item.received.grossWeight = '';
+  item.received.diamonds[0].weight = '.005';
+  assert.equal(hasReceivedDetails(item), true);
+  const parsed = parseSettingCard({items:[item],karats:[14]});
+  assert.ok('data' in parsed);
+  if ('data' in parsed) assert.equal(parsed.data.items[0].itemId,item.itemId);
+  assert.ok('error' in parseSettingCard({items:[item,item],karats:[14]}));
+});
+
+
+test('polish totals sum every Received material row independently and ignore Given materials and pieces', () => {
+  const first = blankSettingItem(), second = blankSettingItem();
+  first.given.grossWeight = '99';
+  first.given.colorStones[0].weight = '55';
+  first.given.diamonds[0].weight = '44';
+  first.received.grossWeight = '.970';
+  first.received.colorStones = [{weight:'.17',pieces:'1',barcode:'0001'},{weight:'.000001',pieces:'10',barcode:'C2'}];
+  first.received.diamonds = [{weight:'.014',pieces:'4',barcode:'D87'}];
+  first.received.scrap = '5';
+  second.received.grossWeight = '2.1';
+  second.received.colorStones = [{weight:'.2',pieces:'99',barcode:'C3'}];
+  second.received.diamonds = [{weight:'.95',pieces:'65',barcode:'D48'},{weight:'.000009',pieces:'1',barcode:'D2'}];
+  assert.deepEqual(postedTotals([first,second]), {itemCount:2,grossWeight:'3.07',colorStoneWeight:'0.370001',diamondWeight:'0.964009'});
+});
+
+test('blank Received weights never fall back to Given and precision survives many rows', () => {
+  const item = blankSettingItem();
+  item.given.colorStones[0].weight = '.17';
+  item.given.diamonds[0].weight = '.014';
+  assert.deepEqual(postedTotals([item]), {itemCount:1,grossWeight:'0',colorStoneWeight:'0',diamondWeight:'0'});
+  item.received.diamonds[0] = {weight:'0',pieces:'4',barcode:'D87'};
+  assert.equal(postedTotals([item]).diamondWeight, '0');
+  assert.equal(sumWeights(Array.from({length:1000},()=>'.000001')), '0.001');
+});
+
+
+test('material name and size survive save, normalization and edits on both sides', () => {
+  const item = blankSettingItem();
+  for (const side of ['given','received'] as const) {
+    for (const group of ['colorStones','diamonds'] as const) {
+      item[side][group] = [{weight:'.125',pieces:'4',barcode:'000123',name:'  Ruby  ',size:'  3 x 4 mm  '}];
+    }
+  }
+  const parsed = parseSettingCard({items:[item],karats:[14]});
+  assert.ok('data' in parsed);
+  if ('data' in parsed) {
+    const normalized = settingItems(parsed.data);
+    const edited = parseSettingCard({...parsed.data,items:normalized});
+    assert.ok('data' in edited);
+    if ('data' in edited) for (const side of ['given','received'] as const) {
+      for (const group of ['colorStones','diamonds'] as const) {
+        assert.deepEqual(edited.data.items[0][side][group][0], {weight:'.125',pieces:'4',barcode:'000123',name:'Ruby',size:'3 x 4 mm'});
+      }
+    }
+    assert.equal(postedTotals(parsed.data.items).diamondWeight,'0.125');
+  }
+});
+
+test('old materials load with blank name and size; name-only and size-only rows are retained', () => {
+  const legacy = card();
+  const normalized = settingItems(legacy);
+  assert.equal(normalized[0].given.colorStones[0].name,'');
+  assert.equal(normalized[0].given.diamonds[0].size,'');
+  const item = blankSettingItem();
+  item.received.colorStones[0].name='Emerald';
+  item.received.diamonds[0].size='1.2 mm';
+  const parsed = parseSettingCard({items:[item],karats:[18]});
+  assert.ok('data' in parsed);
+  if ('data' in parsed) {
+    assert.equal(parsed.data.items[0].received.colorStones[0].name,'Emerald');
+    assert.equal(parsed.data.items[0].received.diamonds[0].size,'1.2 mm');
+    assert.equal(hasReceivedDetails(parsed.data.items[0]),true);
+    assert.equal(postedTotals(parsed.data.items).diamondWeight,'0');
+  }
+});
+
+test('material name and size reject invalid types and excessive lengths', () => {
+  for (const attributes of [{name:1},{size:12},{name:'x'.repeat(121)},{size:'x'.repeat(41)}]) {
+    const item = blankSettingItem();
+    item.given.item='Ring';
+    Object.assign(item.given.diamonds[0],attributes);
+    assert.ok('error' in parseSettingCard({items:[item],karats:[14]}));
+  }
 });

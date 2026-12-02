@@ -30,7 +30,9 @@ export default function GoldManufacturing() {
   const [message, setMessage] = useState("");
   const addButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    const requestedSection = new URLSearchParams(window.location.search).get("section");
+    const query = new URLSearchParams(window.location.search);
+    const requestedSection = query.get("section");
+    if (query.get("polishPart") === "after") setPolishPart("after");
     if (requestedSection === "polish" || requestedSection === "setting") setSection(requestedSection);
     let active = true;
     (async () => {
@@ -108,7 +110,7 @@ export default function GoldManufacturing() {
     return (
       <li key={worker.id}>
         <div className={rosterStyles.row}>
-          <Link href={worker.stage === "polish" ? `/manager/gold/polish/before-setting/${worker.id}` : `/manager/gold/${worker.stage}/${worker.id}`} className={rosterStyles.workerLink}>
+          <Link href={worker.stage === "polish" ? `/manager/gold/polish/${polishPart === "after" ? "after-setting" : "before-setting"}/${worker.id}` : `/manager/gold/${worker.stage}/${worker.id}`} className={rosterStyles.workerLink}>
             {workerIdentity(worker)}
             <ChevronRight size={18} aria-hidden="true" />
           </Link>
@@ -173,9 +175,8 @@ export default function GoldManufacturing() {
         <button type="button" aria-pressed={polishPart === "before"} disabled={busy} onClick={() => { setPolishPart("before"); setAddingWorker(false); }}>Before setting</button>
         <button type="button" aria-pressed={polishPart === "after"} disabled={busy} onClick={() => { setPolishPart("after"); setAddingWorker(false); }}>After setting</button>
       </div>}
-      {section === "polish" && polishPart === "after" ? <section role="tabpanel" id="panel-polish" aria-labelledby="tab-polish" className={styles.placeholder}><h2>After setting</h2><p>Under construction</p></section> : <>
       <section role="tabpanel" id={`panel-${section}`} aria-labelledby={`tab-${section}`} className={`${styles.workerPanel} ${rosterStyles.roster}`}>
-        <div className={styles.workerPanelHeading}><div><h2>{section === "polish" ? "Before setting polish" : currentSection.label} workers</h2><p>{visibleWorkers.length} {visibleWorkers.length === 1 ? "worker" : "workers"}</p></div><button ref={addButton} type="button" disabled={busy || addingWorker} onClick={() => { setAddingWorker(true); setError(""); setMessage(""); }}><Plus size={16} aria-hidden="true"/>Add worker</button></div>
+        <div className={styles.workerPanelHeading}><div><h2>{section === "polish" ? `${polishPart === "after" ? "After" : "Before"} setting polish` : currentSection.label} workers</h2><p>{visibleWorkers.length} {visibleWorkers.length === 1 ? "worker" : "workers"}</p></div><button ref={addButton} type="button" disabled={busy || addingWorker} onClick={() => { setAddingWorker(true); setError(""); setMessage(""); }}><Plus size={16} aria-hidden="true"/>Add worker</button></div>
         {addingWorker && <form onSubmit={saveWorker} className={styles.addWorkerForm}><label className={styles.field}>Worker name<input autoFocus name="workerName" value={name} onChange={event => setName(event.target.value)} maxLength={80} required disabled={busy} autoComplete="off"/></label><div className={styles.actions}><button disabled={busy || !name.trim()}>{busy ? "Adding…" : "Save worker"}</button><button className={styles.secondary} type="button" disabled={busy} onClick={() => { setAddingWorker(false); setName(""); setError(""); addButton.current?.focus(); }}>Cancel</button></div></form>}
         {visibleWorkers.length ? (
           <ul className={rosterStyles.list}>{visibleWorkers.map(workerRow)}</ul>
@@ -190,7 +191,6 @@ export default function GoldManufacturing() {
           </div>
         )}
       </section>
-      </>}
       {error && <p role="alert" className={styles.error}>{error}</p>}{message && <DismissibleNotice message={message} onDismiss={() => setMessage("")} />}
     </>}
   </>;

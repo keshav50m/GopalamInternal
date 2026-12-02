@@ -14,7 +14,8 @@ import {
 } from "@/lib/manager-filing";
 import managerStyles from "@/app/manager/Manager.module.css";
 import styles from "./FilingWorker.module.css";
-import { filingTotals, type CalculationRow } from "@/lib/filing-calculations";
+import { filingTotals, polishWeightBonus, type CalculationRow } from "@/lib/filing-calculations";
+import type { SettingHandoff } from "@/lib/manager-setting";
 import DismissibleNotice from "./DismissibleNotice";
 import FilingFieldPicker from "./FilingFieldPicker";
 
@@ -56,13 +57,42 @@ function valuesFor(entry: FilingEntry, side: FilingSide) {
 }
 
 function entryRows(entry: FilingEntry): CalculationRow[] {
-  return SECTIONS.flatMap(({ side }) => valuesFor(entry, side).map(value => ({ side, fieldName: value.label, value: value[side] })));
+  const rows = SECTIONS.flatMap(({ side }) => valuesFor(entry, side).map(value => ({ side, fieldName: value.label, value: value[side] })));
+  return withHandoffWeight(rows, entry.settingHandoff);
+}
+
+function withHandoffWeight(rows: CalculationRow[], handoff?: SettingHandoff): CalculationRow[] {
+  if (!handoff) return rows;
+  return [{ side: "given", fieldName: "Item weight", value: handoff.grossWeight }, ...rows.filter(row => row.side === "received")];
+}
+
+function SettingGivenDetails({ handoff }: { handoff: SettingHandoff }) {
+  const rows = [
+    ["Items sent", handoff.itemCount],
+    ["Gross weight", handoff.grossWeight],
+    ["Color stone weight", handoff.colorStoneWeight],
+    ["Diamond weight", handoff.diamondWeight],
+  ];
+  return <dl className={styles.savedValues}>
+    {rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+  </dl>;
+}
+
+function SettingSourceLink({ handoff }: { handoff: SettingHandoff }) {
+  const sources = handoff.sources ?? [handoff];
+  return <>{sources.map(source => <Link key={source.sourceId} className={styles.settingSource}
+    href={`/manager/gold/setting/${source.workerId}?card=${source.sourceId}`}>{source.code}</Link>)}</>;
 }
 
 const formatTotal = (value: number | null) => value === null ? "Check numeric values" : value.toLocaleString("en-IN", { minimumFractionDigits: 3, maximumFractionDigits: 6 });
 
-function Wastage({ rows }: { rows: CalculationRow[] }) {
-  const totals = filingTotals(rows);
+function WeightBonus({ value }: { value: string }) {
+  const bonus = polishWeightBonus(value);
+  return bonus === null ? null : <span className={styles.weightBonus}>(+{formatTotal(bonus)} · 1%)</span>;
+}
+
+function Wastage({ rows, prePolish = false }: { rows: CalculationRow[]; prePolish?: boolean }) {
+  const totals = filingTotals(rows, { prePolish });
   return <div className={styles.wastage} aria-live="polite"><div><span>Wastage</span><strong>{formatTotal(totals.wastage)}</strong></div><div><span>Wastage percentage</span><strong>{totals.percent === null ? "—" : `${totals.percent.toFixed(2)}%`}</strong></div></div>;
 }
 
@@ -129,6 +159,7 @@ function JobCardEditor({
   hiddenFields,
   onHideField,
   prePolish,
+  inline = false,
 }: {
   entry: FilingEntry | null;
   fields: FilingField[];
@@ -139,12 +170,15 @@ function JobCardEditor({
   hiddenFields: string[];
   onHideField: (name: string) => Promise<void>;
   prePolish: boolean;
+  inline?: boolean;
 }) {
   const headingId = useId();
   const editor = useRef<HTMLFormElement>(null);
   const nextKey = useRef(0);
   const focusKey = useRef("");
+  const handoff = entry?.settingHandoff;
   const [rows, setRows] = useState<DraftRow[]>(() => SECTIONS.flatMap(({ side, suggestions: filingSuggestions }) => {
+    if (handoff && side === "given") return [];
     const suggestions: readonly string[] = prePolish ? ["Pieces", "Item weight"] : filingSuggestions;
     const saved: DraftRow[] = entry ? valuesFor(entry, side).map(value => ({
       key: `${side}-${value.fieldId}`, side, fieldName: value.label, value: value[side],
@@ -155,13 +189,15 @@ function JobCardEditor({
     });
     return [...defaults, ...saved.filter(row => !suggestions.some(name => fieldKey(name) === fieldKey(row.fieldName)))];
   }));
+  const calculationRows = withHandoffWeight(rows, handoff);
+  const totals = filingTotals(calculationRows, { prePolish });
   const [karats, setKarats] = useState<number[]>(entry?.karats ?? []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    editor.current?.focus();
-  }, []);
+    editor.current?.focus({ preventScroll: inline });
+  }, [inline]);
 
   function addRow(side: FilingSide) {
     const key = `row-${nextKey.current++}`;
@@ -183,8 +219,10 @@ function JobCardEditor({
       return;
     }
     // Unused default fields can stay blank while the rest of the card is saved.
-    const completedRows = rows.filter(row => !row.defaultName || row.value.trim() || fieldKey(row.fieldName) !== fieldKey(row.defaultName));
-    const result = parseFilingRows(completedRows);
+    const completedRows = handoff
+      ? rows.filter(row => row.value.trim())
+      : rows.filter(row => !row.defaultName || row.value.trim() || fieldKey(row.fieldName) !== fieldKey(row.defaultName));
+    const result = handoff && !completedRows.length ? { rows: [] } : parseFilingRows(completedRows);
     if ("error" in result) {
       setError(result.error);
       return;
@@ -217,10 +255,11 @@ function JobCardEditor({
       <header className={styles.cardHeader}>
         <h2 id={headingId}>{entry ? `Edit ${entry.jobCardCode || "job card"}` : "New job card"}</h2>
         {!prePolish && <p>Choose a saved field or type a new name beside its value.</p>}
-        <fieldset className={styles.karats}><legend>Gold purity · Select one</legend>{[14, 18].map(karat => <label key={karat}><input type="checkbox" checked={karats.includes(karat)} disabled={saving} onChange={event => setKarats(current => event.target.checked ? [...current, karat] : current.filter(value => value !== karat))}/>{karat} Karat</label>)}</fieldset>
+        <fieldset className={styles.karats}><legend>Gold purity · Select one</legend>{[14, 18].map(karat => <label key={karat}><input type="checkbox" checked={karats.includes(karat)} disabled={saving || Boolean(handoff)} onChange={event => setKarats(current => event.target.checked ? [...current, karat] : current.filter(value => value !== karat))}/>{karat} Karat</label>)}</fieldset>
       </header>
       <div className={styles.ledger}>
-        <CreatedAt value={entry?.createdAt} />
+        {handoff ? <div className={styles.savedMeta}><CreatedAt value={entry?.createdAt} /><SettingSourceLink handoff={handoff}/></div>
+          : <CreatedAt value={entry?.createdAt} />}
         {SECTIONS.map(({ side, title, suggestions }) => {
           const names = new Map<string, string>();
           for (const label of [...fields.map(field => field.label), ...rows.map(row => row.fieldName.trim().replace(/\s+/g, " ")), ...suggestions]) {
@@ -230,6 +269,7 @@ function JobCardEditor({
           return (
             <section key={side} className={styles.ledgerSide} aria-label={title}>
               <h3>{title}</h3>
+              {handoff && side === "given" ? <SettingGivenDetails handoff={handoff}/> : <>
               <div className={styles.rowHeading} aria-hidden="true"><span>Field name</span><span>Value</span></div>
               {sideRows.map((row, index) => (
                 <div className={styles.editRow} key={row.key}>
@@ -242,13 +282,13 @@ function JobCardEditor({
                     onChange={value => updateRow(row.key, "fieldName", value)}
                     onRemove={onHideField}
                   />}
-                  <input
+                  <div className={styles.valueWithBonus}><input
                     aria-label={`${title}, value ${index + 1}`}
                     value={row.value}
                     maxLength={500}
                     disabled={saving}
                     onChange={event => updateRow(row.key, "value", event.target.value)}
-                  />
+                  />{prePolish && side === "received" && fieldKey(row.fieldName) === "item weight" && row.value.trim() && <WeightBonus value={row.value} />}</div>
                   {!prePolish && <button
                     className={styles.removeRow}
                     type="button"
@@ -269,12 +309,13 @@ function JobCardEditor({
               >
                 <Plus size={16} strokeWidth={1.6} aria-hidden="true" /> Add field
               </button>}
-              <div className={styles.sideTotal}><span>Total {side === "given" ? "given" : "received"}</span><strong>{formatTotal(filingTotals(rows)[side])}</strong></div>
+              </>}
+              <div className={styles.sideTotal}><span>Total {side === "given" ? "given" : prePolish ? "pending" : "received"}</span><strong>{formatTotal(totals[prePolish && side === "received" ? "pending" : side])}</strong></div>
             </section>
           );
         })}
       </div>
-      <Wastage rows={rows} />
+      <Wastage rows={calculationRows} prePolish={prePolish} />
       <footer className={styles.cardFooter}>
         {entry && <DeleteJobCard entry={entry} endpoint={endpoint} onDeleted={onDeleted} disabled={saving} />}
         {error && <p className={managerStyles.error} role="alert">{error}</p>}
@@ -287,24 +328,30 @@ function JobCardEditor({
   );
 }
 
-export default function FilingWorker({ workerId, prePolish = false }: { workerId: string; prePolish?: boolean }) {
+export default function FilingWorker({ workerId, prePolish: beforePolish = false, afterPolish = false }: { workerId: string; prePolish?: boolean; afterPolish?: boolean }) {
+  const prePolish = beforePolish || afterPolish;
+  const polishLabel = afterPolish ? "After setting" : "Before setting";
   const [deletedEntry, setDeletedEntry] = useState<FilingEntry | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [worker, setWorker] = useState<Worker | null>(null);
   const [hiddenFields, setHiddenFields] = useState<string[]>([]);
   const [fields, setFields] = useState<FilingField[]>([]);
   const [entries, setEntries] = useState<FilingEntry[]>([]);
+  const [nextCursor, setNextCursor] = useState<number | null>(null);
+  const [paging, setPaging] = useState(false);
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState<FilingEntry | null | undefined>(undefined);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const endpoint = `/api/manager/gold/workers/${workerId}/${prePolish ? "pre-polish" : "filing"}`;
+  const endpoint = `/api/manager/gold/workers/${workerId}/${afterPolish ? "post-polish" : prePolish ? "pre-polish" : "filing"}`;
 
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
       try {
-        const response = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
+        const card = afterPolish ? new URLSearchParams(window.location.search).get("card") : null;
+        const url = card ? `${endpoint}?card=${encodeURIComponent(card)}` : endpoint;
+        const response = await fetch(url, { cache: "no-store", signal: controller.signal });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Unable to load job cards.");
         if (controller.signal.aborted) return;
@@ -312,6 +359,7 @@ export default function FilingWorker({ workerId, prePolish = false }: { workerId
         setFields(data.fields);
         setHiddenFields(data.hiddenFields ?? []);
         setEntries(data.entries);
+        setNextCursor(data.nextCursor ?? null);
       } catch (error) {
         if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Unable to load job cards.");
       } finally {
@@ -320,7 +368,27 @@ export default function FilingWorker({ workerId, prePolish = false }: { workerId
     }
     void load();
     return () => controller.abort();
-  }, [endpoint]);
+  }, [afterPolish, endpoint]);
+
+  useEffect(() => {
+    if (!afterPolish || loading) return;
+    const card = new URLSearchParams(window.location.search).get("card");
+    if (card) document.getElementById(`polish-card-${card}`)?.scrollIntoView({ block: "start" });
+  }, [afterPolish, loading]);
+
+  async function loadOlder() {
+    if (nextCursor === null || paging) return;
+    setPaging(true); setError("");
+    try {
+      const response = await fetch(`${endpoint}?before=${nextCursor}`, { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to load older job cards.");
+      setEntries(current => [...new Map([...data.entries as FilingEntry[], ...current].map(card => [card.id, card])).values()]);
+      setNextCursor(data.nextCursor);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Unable to load older job cards.");
+    } finally { setPaging(false); }
+  }
 
   function openEditor(entry: FilingEntry | null) {
     setMessage("");
@@ -378,11 +446,18 @@ export default function FilingWorker({ workerId, prePolish = false }: { workerId
     }
   }
 
-  const orderedEntries = [...entries].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const orderedEntries = [...entries].sort((a, b) => afterPolish
+    ? (b.sequenceNumber ?? 0) - (a.sequenceNumber ?? 0)
+    : b.createdAt.localeCompare(a.createdAt));
+  function renderEditor(entry: FilingEntry | null, inline = false) {
+    return <JobCardEditor key={entry?.id ?? "new"} entry={entry} fields={fields} endpoint={endpoint}
+      onCancel={() => setDraft(undefined)} onSaved={onSaved} onDeleted={onDeleted} hiddenFields={hiddenFields}
+      onHideField={hideField} prePolish={prePolish} inline={inline} />;
+  }
   return (
     <div className={styles.page}>
       <div className={managerStyles.workerBack}>
-        <Link href={prePolish ? "/manager/gold?section=polish" : "/manager/gold"}><ArrowLeft size={16} aria-hidden="true" />{prePolish ? "Before setting workers" : "Filing workers"}</Link>
+        <Link href={prePolish ? `/manager/gold?section=polish&polishPart=${afterPolish ? "after" : "before"}` : "/manager/gold"}><ArrowLeft size={16} aria-hidden="true" />{prePolish ? `${polishLabel} workers` : "Filing workers"}</Link>
       </div>
       {loading ? <p role="status">Loading job cards…</p> : !worker ? (
         <div className={managerStyles.empty}>
@@ -392,31 +467,30 @@ export default function FilingWorker({ workerId, prePolish = false }: { workerId
       ) : (
         <>
           <div className={managerStyles.workerTitle}>
-            <div><span className={managerStyles.eyebrow}>{prePolish ? "Gold · Polish · Before setting" : "Gold · Filing"}</span><h1>{worker.name}</h1></div>
+            <div><span className={managerStyles.eyebrow}>{prePolish ? `Gold · Polish · ${polishLabel}` : "Gold · Filing"}</span><h1>{worker.name}</h1></div>
             {!worker.deleted && draft === undefined && (
               <button onClick={() => openEditor(null)}><Plus size={16} aria-hidden="true" />New job card</button>
             )}
           </div>
           {worker.deleted && <p className={styles.deletedNotice}>This worker has been deleted. Saved job cards are available to view.</p>}
-          {draft !== undefined && !worker.deleted && (
-            <JobCardEditor entry={draft} fields={fields} endpoint={endpoint} onCancel={() => setDraft(undefined)} onSaved={onSaved} onDeleted={onDeleted} hiddenFields={hiddenFields} onHideField={hideField} prePolish={prePolish} />
-          )}
+          {draft !== undefined && !worker.deleted && (!afterPolish || draft === null) && renderEditor(draft)}
           {(message || deletedEntry) && <DismissibleNotice message={message || "Job card deleted"} disabled={restoring} onDismiss={() => { setMessage(""); setDeletedEntry(null); }}>
             {deletedEntry && <button type="button" className={managerStyles.secondary} disabled={restoring} onClick={() => void undoDelete()}>{restoring ? "Restoring…" : "Undo delete"}</button>}
           </DismissibleNotice>}
           {worker && error && <p role="alert" className={managerStyles.error}>{error}</p>}
           <div className={styles.historyHeading}>
             <h2>Job cards</h2>
-            <span>{entries.length} {entries.length === 1 ? "record" : "records"}</span>
+            <span>{entries.length} {nextCursor !== null ? "loaded" : entries.length === 1 ? "record" : "records"}</span>
           </div>
           {orderedEntries.length ? (
             <div className={styles.history}>
-              {orderedEntries.map(entry => (
-                <article key={entry.id} className={`${styles.card} ${styles.savedCard}`}>
+              {orderedEntries.map(entry => afterPolish && draft?.id === entry.id ? renderEditor(draft, true) : (
+                <article key={entry.id} id={afterPolish ? `polish-card-${entry.id}` : undefined} className={`${styles.card} ${styles.savedCard}`}>
                   <div className={styles.ledger}>
                     <div className={styles.savedMeta}>
                       {entry.jobCardCode && <strong className={styles.jobCardCode}>{entry.jobCardCode}</strong>}
                       <CreatedAt value={entry.createdAt} />
+                      {entry.settingHandoff && <SettingSourceLink handoff={entry.settingHandoff}/>}
                       {!!entry.karats?.length && <p className={styles.savedKarats}>{entry.karats.map(karat => `${karat} Karat`).join(" · ")}</p>}
                       {!worker.deleted && (
                         <div className={styles.savedActions}>
@@ -430,23 +504,25 @@ export default function FilingWorker({ workerId, prePolish = false }: { workerId
                       return (
                         <section key={side} className={styles.ledgerSide} aria-label={title}>
                           <h3>{title}</h3>
-                          {values.length ? (
+                          {side === "given" && entry.settingHandoff ? <SettingGivenDetails handoff={entry.settingHandoff}/> : values.length ? (
                             <dl className={styles.savedValues}>
-                              {values.map(row => <div key={row.fieldId}><dt>{row.label}</dt><dd>{row[side]}</dd></div>)}
+                              {values.map(row => <div key={row.fieldId}><dt>{row.label}</dt><dd>{row[side]}{prePolish && side === "received" && fieldKey(row.label) === "item weight" && <WeightBonus value={row[side]} />}</dd></div>)}
                             </dl>
                           ) : <p className={styles.emptySide}>{side === "received" ? "Awaiting received details" : "No details recorded"}</p>}
-                          <div className={styles.sideTotal}><span>Total {side === "given" ? "given" : "received"}</span><strong>{formatTotal(filingTotals(entryRows(entry))[side])}</strong></div>
+                          <div className={styles.sideTotal}><span>Total {side === "given" ? "given" : prePolish ? "pending" : "received"}</span><strong>{formatTotal(filingTotals(entryRows(entry), { prePolish })[prePolish && side === "received" ? "pending" : side])}</strong></div>
                         </section>
                       );
                     })}
                   </div>
-                  <Wastage rows={entryRows(entry)} />
+                  <Wastage rows={entryRows(entry)} prePolish={prePolish} />
                 </article>
               ))}
             </div>
           ) : (
             <div className={managerStyles.empty}><h3>No job cards yet</h3></div>
           )}
+          {nextCursor !== null && <button type="button" className={`${managerStyles.secondary} ${styles.loadOlder}`}
+            disabled={paging} onClick={() => void loadOlder()}>{paging ? "Loading…" : "Load older job cards"}</button>}
         </>
       )}
     </div>

@@ -1,14 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft, Plus, X } from "lucide-react";
-import { blankSettingItem, blankSettingMaterial, settingItems, parseSettingCard, type SettingSide, type SettingCard, type SettingCardInput } from "@/lib/manager-setting";
+import { blankSettingItem, blankSettingMaterial, hasReceivedDetails, settingItems, parseSettingCard, type SettingItem, type SettingSide, type SettingCard, type SettingCardInput } from "@/lib/manager-setting";
 import DismissibleNotice from "./DismissibleNotice";
 import manager from "@/app/manager/Manager.module.css";
 import styles from "./SettingWorker.module.css";
 
 type SideName = "given" | "received";
+const MATERIAL_FIELDS = [
+  { key: "weight", label: "Weight", placeholder: "Weight", inputMode: "decimal", maxLength: 40 },
+  { key: "pieces", label: "Pieces", placeholder: "Pcs", inputMode: "numeric", maxLength: 9 },
+  { key: "barcode", label: "Barcode", placeholder: "Barcode", inputMode: "text", maxLength: 120 },
+  { key: "name", label: "Name", placeholder: "Name", inputMode: "text", maxLength: 120 },
+  { key: "size", label: "Size", placeholder: "Size", inputMode: "text", maxLength: 40 },
+] as const;
 const SIDES = [{ key: "given", label: "Given to worker" }, { key: "received", label: "Received from worker" }] as const;
 const dateFormat = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 
@@ -20,22 +27,38 @@ function Materials({ side, group, value, disabled, onChange }: {
 
     {value[group].map((row, index) => <div className={styles.materialRow} key={index}>
       <span className={styles.rowLabel}>{title}{index > 0 ? ` ${index + 1}` : ""}</span>
-      {(["weight", "pieces", "barcode"] as const).map(field => <input placeholder={field === "weight" ? "Weight" : field === "pieces" ? "Pcs" : "Barcode"} title={field === "weight" ? "Weight" : field === "pieces" ? "Pieces" : "Barcode"} key={field} aria-label={`${side} ${title} ${index + 1} ${field}`} inputMode={field === "weight" ? "decimal" : field === "pieces" ? "numeric" : "text"} value={row[field]} disabled={disabled} maxLength={field === "barcode" ? 120 : field === "pieces" ? 9 : 40} onChange={event => onChange({ ...value, [group]: value[group].map((item, position) => position === index ? { ...item, [field]: event.target.value } : item) })}/>)}
-      <div className={styles.rowActions}><button className={styles.remove} type="button" disabled={disabled} aria-label={`Remove ${side} ${title} ${index + 1}`} onClick={() => onChange({ ...value, [group]: value[group].filter((_, position) => position !== index) })}><X size={14} aria-hidden="true"/></button>{index === value[group].length - 1 && <button className={styles.remove} type="button" disabled={disabled || value[group].length >= 100} aria-label={`Add ${side} ${title.toLowerCase()}`} title={`Add ${title.toLowerCase()}`} onClick={() => onChange({ ...value, [group]: [...value[group], blankSettingMaterial()] })}><Plus size={14} aria-hidden="true"/></button>}</div>
+      {MATERIAL_FIELDS.map(field => <input key={field.key} placeholder={field.placeholder} title={field.label}
+        aria-label={`${side} ${title} ${index + 1} ${field.key}`} inputMode={field.inputMode}
+        value={row[field.key] ?? ""} disabled={disabled} maxLength={field.maxLength}
+        onChange={event => onChange({ ...value, [group]: value[group].map((item, position) => position === index ? { ...item, [field.key]: event.target.value } : item) })}/>)}
+      <div className={styles.rowActions}><button className={styles.remove} type="button" disabled={disabled} aria-label={`Remove ${side} ${title} ${index + 1}`} onClick={() => onChange({ ...value, [group]: value[group].filter((_, position) => position !== index) })}><X size={12} aria-hidden="true"/></button>{index === value[group].length - 1 && <button className={styles.remove} type="button" disabled={disabled || value[group].length >= 100} aria-label={`Add ${side} ${title.toLowerCase()}`} title={`Add ${title.toLowerCase()}`} onClick={() => onChange({ ...value, [group]: [...value[group], blankSettingMaterial()] })}><Plus size={12} aria-hidden="true"/></button>}</div>
     </div>)}
     {value[group].length === 0 && <button className={styles.add} type="button" disabled={disabled || value[group].length >= 100} onClick={() => onChange({ ...value, [group]: [...value[group], blankSettingMaterial()] })}><Plus size={14} aria-hidden="true"/>Add {title.toLowerCase()}</button>}
   </section>;
 }
 
-function SideEditor({ side, value, disabled, onChange, itemNumber }: { side: SideName; value: SettingSide; disabled: boolean; onChange: (side: SettingSide) => void; itemNumber: number }) {
+type PolishWorker = { id: string; name: string };
+function SelectionControl({ item, number, selected, repostable, disabled, onChange }: {
+  item: SettingItem; number: number; selected: boolean; repostable: boolean; disabled: boolean; onChange: (checked: boolean) => void;
+}) {
+  if (!hasReceivedDetails(item)) return null;
+  return <div className={styles.handoff}><label className={styles.transferCheck}>
+    <input type="checkbox" aria-label={`Select item ${number} for After setting polish`}
+      checked={(item.sentToAfterSettingPolish && !repostable) || selected} disabled={disabled || (item.sentToAfterSettingPolish && !repostable)}
+      onChange={event => onChange(event.target.checked)}/>
+    {item.sentToAfterSettingPolish ? "Posted to After setting polish" : "Select for After setting polish"}
+  </label>{repostable && <span className={styles.repostHint}>Polish card deleted · Select to post again</span>}</div>;
+}
+
+function SideEditor({ side, value, disabled, onChange, itemNumber, handoff }: { handoff?: ReactNode; side: SideName; value: SettingSide; disabled: boolean; onChange: (side: SettingSide) => void; itemNumber: number }) {
   const title = side === "given" ? "Given to worker" : "Received from worker";
   const context = `Item ${itemNumber} ${title}`;
   return <section className={styles.side} aria-label={context}>
+    {handoff}
     <h3>{title}</h3>
-    <label className={styles.field}>Item<input aria-label={`${context} Item`} value={value.item} maxLength={120} disabled={disabled} onChange={event => onChange({ ...value, item: event.target.value })}/></label>
-    <div className={styles.sku}><span>SKU</span><input aria-label={`${context} SKU name`} placeholder="Name" value={value.sku.name} maxLength={120} disabled={disabled} onChange={event => onChange({ ...value, sku: { ...value.sku, name: event.target.value } })}/><input aria-label={`${context} SKU count`} placeholder="Count" value={value.sku.count} inputMode="numeric" maxLength={9} disabled={disabled} onChange={event => onChange({ ...value, sku: { ...value.sku, count: event.target.value } })}/></div>
+    {side === "given" && <><label className={styles.field}>Item<input aria-label={`${context} Item`} value={value.item} maxLength={120} disabled={disabled} onChange={event => onChange({ ...value, item: event.target.value })}/></label>
+    <div className={styles.sku}><span>SKU</span><input aria-label={`${context} SKU name`} placeholder="Name" value={value.sku.name} maxLength={120} disabled={disabled} onChange={event => onChange({ ...value, sku: { ...value.sku, name: event.target.value } })}/><input aria-label={`${context} SKU count`} placeholder="Count" value={value.sku.count} inputMode="numeric" maxLength={9} disabled={disabled} onChange={event => onChange({ ...value, sku: { ...value.sku, count: event.target.value } })}/></div></>}
     <div className={styles.numbers}>
-      <label className={styles.field}>Count<input aria-label={`${context} Count`} value={value.count} inputMode="numeric" maxLength={9} disabled={disabled} onChange={event => onChange({ ...value, count: event.target.value })}/></label>
       <label className={styles.field}>Gross weight<input aria-label={`${context} Gross weight`} value={value.grossWeight} inputMode="decimal" maxLength={40} disabled={disabled} onChange={event => onChange({ ...value, grossWeight: event.target.value })}/></label>
     </div>
     <Materials side={context} group="colorStones" value={value} disabled={disabled} onChange={onChange}/>
@@ -44,36 +67,73 @@ function SideEditor({ side, value, disabled, onChange, itemNumber }: { side: Sid
   </section>;
 }
 
-function SideDetails({ value, side }: { value: SettingSide; side: SideName }) {
-  const scalar = [["Item", value.item], ["SKU name", value.sku.name], ["SKU count", value.sku.count], ["Count", value.count], ["Gross weight", value.grossWeight], ...(side === "received" ? [["Scrap", value.scrap]] : [])];
-  return <section className={styles.side}><h3>{side === "given" ? "Given to worker" : "Received from worker"}</h3>
+function SideDetails({ value, side, handoff }: { value: SettingSide; side: SideName; handoff?: ReactNode }) {
+  const scalar = [...(side === "given" ? [["Item", value.item], ["SKU name", value.sku.name], ["SKU count", value.sku.count]] : []), ["Gross weight", value.grossWeight], ...(side === "received" ? [["Scrap", value.scrap]] : [])];
+  return <section className={styles.side}>{handoff}<h3>{side === "given" ? "Given to worker" : "Received from worker"}</h3>
     <dl className={styles.details}>{scalar.filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-    {(["colorStones", "diamonds"] as const).map(group => value[group].length > 0 && <section className={styles.savedMaterials} key={group}><h4>{group === "colorStones" ? "Color stones" : "Diamonds"}</h4><table><thead><tr><th scope="col">Weight</th><th scope="col">Pieces</th><th scope="col">Barcode</th></tr></thead><tbody>{value[group].map((row, index) => <tr key={index}><td>{row.weight || "—"}</td><td>{row.pieces || "—"}</td><td>{row.barcode || "—"}</td></tr>)}</tbody></table></section>)}
+    {(["colorStones", "diamonds"] as const).map(group => value[group].length > 0 && <section className={styles.savedMaterials} key={group}><h4>{group === "colorStones" ? "Color stones" : "Diamonds"}</h4><table><thead><tr>{MATERIAL_FIELDS.map(field => <th scope="col" key={field.key}>{field.label}</th>)}</tr></thead><tbody>{value[group].map((row, index) => <tr key={index}>{MATERIAL_FIELDS.map(field => <td key={field.key}>{row[field.key] || "—"}</td>)}</tr>)}</tbody></table></section>)}
   </section>;
 }
 
-function CardEditor({ entry, onCancel, onSave, busy }: { entry: SettingCard | null; onCancel: () => void; onSave: (data: SettingCardInput) => Promise<void>; busy: boolean }) {
-  const [data, setData] = useState<SettingCardInput>(() => entry ? { items: structuredClone(settingItems(entry)), karats: [...entry.karats] } : { items: [blankSettingItem()], karats: [] });
+function CardEditor({ entry, onCancel, onSave, busy }: {
+  entry: SettingCard | null; onCancel: () => void; onSave: (data: SettingCardInput) => Promise<void>;
+  busy: boolean;
+}) {
+  const [data, setData] = useState<SettingCardInput>(() => entry ? { items: structuredClone(settingItems(entry)), karats: [...entry.karats], afterPolishWorkerId: entry.afterPolishWorkerId } : { items: [blankSettingItem()], karats: [] });
   const [error, setError] = useState("");
   async function save(event: FormEvent) {
     event.preventDefault();
     const parsed = parseSettingCard(data);
     if ("error" in parsed) { setError(parsed.error); return; }
     setError("");
-    await onSave(parsed.data);
+    try {
+      await onSave(parsed.data);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Unable to save job card.");
+    }
   }
   return <form onSubmit={save} className={styles.card} aria-label={entry ? "Edit setting job card" : "New setting job card"}>
     <header className={styles.cardHeader}><h2>{entry ? `Edit ${entry.jobCardCode}` : "New setting job card"}</h2><fieldset className={styles.karats}><legend>Gold purity · Select one</legend>{[14, 18].map(karat => <label key={karat}><input type="checkbox" checked={data.karats.includes(karat)} disabled={busy} onChange={event => setData({ ...data, karats: event.target.checked ? [...data.karats, karat] : data.karats.filter(value => value !== karat) })}/>{karat} Karat</label>)}</fieldset></header>
     <div className={styles.grid}><aside className={styles.meta}><span>Created</span>{entry ? <time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))} IST</time> : <span>Set on save</span>}<span>{data.items.length} {data.items.length === 1 ? "item" : "items"}</span><button className={styles.addItem} type="button" disabled={busy || data.items.length >= 100} onClick={() => setData(current => ({ ...current, items: [...current.items, blankSettingItem()] }))}><Plus size={16}/>Add item</button></aside><div className={styles.items}>
-      {data.items.map((item, index) => <section className={styles.item} key={index} aria-label={`Item ${index + 1}`}><header className={styles.itemHeader}><h3>Item {index + 1}</h3>{data.items.length > 1 && <button type="button" className={styles.removeItem} disabled={busy} onClick={() => setData(current => ({ ...current, items: current.items.filter((_, position) => position !== index) }))}><X size={14}/>Remove item {index + 1}</button>}</header><div className={styles.sides}>{SIDES.map(({ key }) => <SideEditor key={key} itemNumber={index + 1} side={key} value={item[key]} disabled={busy} onChange={value => setData(current => ({ ...current, items: current.items.map((item, position) => position === index ? { ...item, [key]: value } : item) }))}/>)}</div></section>)}
+      {data.items.map((item, index) => {
+        function updateItem(changes: Partial<SettingItem>) {
+          setData(current => ({
+            ...current,
+            items: current.items.map((item, position) => position === index ? { ...item, ...changes } : item),
+          }));
+        }
+        return <section className={styles.item} key={index} aria-label={`Item ${index + 1}`}>
+          <header className={styles.itemHeader}>
+            <h3>Item {index + 1}</h3>
+            {data.items.length > 1 && <button type="button" className={styles.removeItem} disabled={busy}
+              onClick={() => setData(current => ({ ...current, items: current.items.filter((_, position) => position !== index) }))}>
+              <X size={14} aria-hidden="true"/>Remove item {index + 1}
+            </button>}
+          </header>
+          <div className={styles.sides}>
+            {SIDES.map(({ key }) => <SideEditor key={key} itemNumber={index + 1} side={key}
+              value={item[key]} disabled={busy} onChange={value => updateItem({ [key]: value })}
+              />)}
+          </div>
+        </section>;
+      })}
     </div></div>
-    <footer className={styles.footer}>{error && <p role="alert" className={manager.error}>{error}</p>}<div className={manager.actions}><button type="button" disabled={busy} className={manager.secondary} onClick={onCancel}>Cancel</button><button disabled={busy}>{busy ? "Saving…" : "Save job card"}</button></div></footer>
+    <footer className={styles.footer}><button type="button" className={styles.addItem}
+      disabled={busy || data.items.length >= 100}
+      onClick={() => setData(current => ({ ...current, items: [...current.items, blankSettingItem()] }))}>
+      <Plus size={16}/>Add item</button>{error && <p role="alert" className={manager.error}>{error}</p>}<div className={manager.actions}><button type="button" disabled={busy} className={manager.secondary} onClick={onCancel}>Cancel</button><button disabled={busy}>{busy ? "Saving…" : "Save job card"}</button></div></footer>
   </form>;
 }
 
 export default function SettingWorker({ workerId }: { workerId: string }) {
   const [worker, setWorker] = useState<{ name: string; deleted: boolean } | null>(null);
   const [entries, setEntries] = useState<SettingCard[]>([]);
+  const [polishWorkers, setPolishWorkers] = useState<PolishWorker[]>([]);
+  const [nextCursor, setNextCursor] = useState<number | null>(null);
+  const [paging, setPaging] = useState(false);
+  const [selection, setSelection] = useState<Record<string, { revision: number; itemIds: string[] }>>({});
+  const [destination, setDestination] = useState("");
+  const [postedLinks, setPostedLinks] = useState<NonNullable<SettingCard["polishLinks"]>>([]);
   const [draft, setDraft] = useState<SettingCard | null | undefined>(undefined);
   const [deleted, setDeleted] = useState<SettingCard | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<SettingCard | null>(null);
@@ -86,17 +146,38 @@ export default function SettingWorker({ workerId }: { workerId: string }) {
     const controller = new AbortController();
     (async () => {
       try {
-        const response = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
+        const card = new URLSearchParams(window.location.search).get("card");
+        const url = card ? `${endpoint}?card=${encodeURIComponent(card)}` : endpoint;
+        const response = await fetch(url, { cache: "no-store", signal: controller.signal });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error);
-        if (!controller.signal.aborted) { setWorker(data.worker); setEntries(data.entries); }
+        if (!controller.signal.aborted) { setWorker(data.worker); setEntries(data.entries); setPolishWorkers(data.polishWorkers ?? []); setNextCursor(data.nextCursor ?? null); }
       } catch (error) { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Unable to load setting records."); }
       finally { if (!controller.signal.aborted) setLoading(false); }
     })();
     return () => controller.abort();
   }, [endpoint]);
 
-  async function request(method: string, body: unknown): Promise<SettingCard> {
+  useEffect(() => {
+    if (loading) return;
+    const card = new URLSearchParams(window.location.search).get("card");
+    if (card) document.getElementById(`setting-card-${card}`)?.scrollIntoView({ block: "start" });
+  }, [loading]);
+
+  async function loadOlder() {
+    if (nextCursor === null || paging) return;
+    setPaging(true); setError("");
+    try {
+      const response = await fetch(`${endpoint}?before=${nextCursor}`, { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      setEntries(current => [...new Map([...data.entries as SettingCard[], ...current].map(card => [card.id, card])).values()]);
+      setNextCursor(data.nextCursor);
+    } catch (error) { setError(error instanceof Error ? error.message : "Unable to load older cards."); }
+    finally { setPaging(false); }
+  }
+
+  async function request<T = SettingCard>(method: string, body: unknown): Promise<T> {
     const response = await fetch(endpoint, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Unable to update job card.");
@@ -107,8 +188,35 @@ export default function SettingWorker({ workerId }: { workerId: string }) {
     try {
       const saved = await request(draft ? "PUT" : "POST", { ...data, ...(draft ? { id: draft.id, revision: draft.revision } : {}) });
       setEntries(current => [saved, ...current.filter(entry => entry.id !== saved.id)]);
+      setSelection(current => { const next = { ...current }; delete next[saved.id]; return next; });
       setDraft(undefined); setMessage("Job card saved"); setDeleted(null);
-    } catch (error) { setError(error instanceof Error ? error.message : "Unable to save job card."); }
+    } finally { setBusy(false); }
+  }
+  function selectItem(entry: SettingCard, itemId: string, checked: boolean) {
+    setSelection(current => {
+      const itemIds = new Set(current[entry.id]?.itemIds ?? []);
+      if (checked) itemIds.add(itemId);
+      else itemIds.delete(itemId);
+      const next = { ...current };
+      if (itemIds.size) next[entry.id] = { revision: entry.revision, itemIds: [...itemIds] };
+      else delete next[entry.id];
+      return next;
+    });
+  }
+
+  async function postSelection() {
+    setBusy(true); setError("");
+    try {
+      const response = await fetch(`${endpoint}/post`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workerId: destination, selections: Object.entries(selection).map(([id, selected]) => ({ id, ...selected })) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to post selected items.");
+      const saved = new Map<string, SettingCard>(data.entries.map((card: SettingCard) => [card.id, card]));
+      setEntries(current => current.map(card => saved.get(card.id) ?? card));
+      setSelection({}); setPostedLinks(data.links); setMessage("Selected items posted to After setting polish");
+    } catch (error) { setError(error instanceof Error ? error.message : "Unable to post items."); }
     finally { setBusy(false); }
   }
   async function changeDeleted(entry: SettingCard, restore: boolean) {
@@ -116,6 +224,7 @@ export default function SettingWorker({ workerId }: { workerId: string }) {
     try {
       const result = await request(restore ? "PATCH" : "DELETE", { id: entry.id, revision: entry.revision });
       setEntries(current => restore ? [result, ...current.filter(card => card.id !== result.id)] : current.filter(card => card.id !== result.id));
+      setSelection(current => { const next = { ...current }; delete next[entry.id]; return next; });
       setDeleted(restore ? null : result); setConfirmDelete(null); setMessage(restore ? "Job card restored" : "Job card deleted");
     } catch (error) { setError(error instanceof Error ? error.message : "Unable to update job card."); }
     finally { setBusy(false); }
@@ -124,15 +233,48 @@ export default function SettingWorker({ workerId }: { workerId: string }) {
     <div className={manager.workerBack}><Link href="/manager/gold?section=setting"><ArrowLeft size={16} aria-hidden="true"/>Setting workers</Link></div>
     {loading ? <p role="status">Loading job cards…</p> : !worker ? <div className={manager.empty}><p role="alert">{error}</p><button onClick={() => window.location.reload()}>Retry</button></div> : <>
       <div className={`${manager.workerTitle} ${styles.workerTitle}`}><div><span className={manager.eyebrow}>Gold · Setting</span><h1>{worker.name}</h1></div>{!worker.deleted && draft === undefined && <button onClick={() => { setDraft(null); setMessage(""); setError(""); }}><Plus size={16} aria-hidden="true"/>New job card</button>}</div>
+      {!worker.deleted && <section className={styles.postToolbar} aria-label="Post to After setting polish">
+        <label>After setting polish worker
+          <select aria-label="After setting polish worker" value={destination} disabled={busy || draft !== undefined} onChange={event => setDestination(event.target.value)}>
+            <option value="">Choose worker</option>
+            {polishWorkers.map(worker => <option key={worker.id} value={worker.id}>{worker.name}</option>)}
+          </select>
+        </label>
+        <span>{Object.values(selection).reduce((count, selected) => count + selected.itemIds.length, 0)} selected</span>
+        <button type="button" disabled={busy || draft !== undefined || !destination || !Object.keys(selection).length}
+          onClick={() => void postSelection()}>{busy ? "Posting…" : "Post to After setting polish"}</button>
+        {postedLinks.map(link => <Link key={link.id} href={`/manager/gold/polish/after-setting/${link.workerId}?card=${link.id}`}>{link.code}</Link>)}
+      </section>}
       {worker.deleted && <p className={styles.readOnly}>This worker is deleted. Saved job cards are available to view.</p>}
-      {draft !== undefined && !worker.deleted && <CardEditor key={draft?.id || "new"} entry={draft} onSave={save} onCancel={() => setDraft(undefined)} busy={busy}/>}
+      {draft === null && !worker.deleted && <CardEditor entry={null} onSave={save} onCancel={() => setDraft(undefined)} busy={busy}/>}
       {message && <DismissibleNotice message={message} disabled={busy} onDismiss={() => { setMessage(""); setDeleted(null); }}>{deleted && <button type="button" className={manager.secondary} disabled={busy} onClick={() => void changeDeleted(deleted, true)}>Undo delete</button>}</DismissibleNotice>}
       {confirmDelete && <section className={styles.confirm} role="alertdialog" aria-label="Delete setting job card"><p>Delete {confirmDelete.jobCardCode}?</p><div className={manager.actions}><button className={manager.secondary} disabled={busy} onClick={() => setConfirmDelete(null)}>Keep job card</button><button className={manager.danger} disabled={busy} onClick={() => void changeDeleted(confirmDelete, false)}>Confirm delete</button></div></section>}
       {error && <p className={manager.error} role="alert">{error}</p>}
-      <div className={styles.historyHeading}><h2>Job cards</h2><span>{entries.length} records</span></div>
-      {entries.length ? [...entries].sort((a,b) => b.sequenceNumber - a.sequenceNumber).map(entry => <article className={styles.card} key={entry.id}>
-        <div className={styles.grid}><aside className={styles.meta}><strong>{entry.jobCardCode}</strong><span>Created</span><time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))} IST</time><span>{entry.karats.map(karat => `${karat} Karat`).join(" · ")}</span>{!worker.deleted && <div className={styles.cardActions}><button className={manager.secondary} disabled={busy || draft !== undefined} onClick={() => { setDraft(entry); setError(""); }}>Edit record</button><button className={manager.danger} disabled={busy || draft !== undefined} onClick={() => setConfirmDelete(entry)}>Delete job card</button></div>}</aside><div className={styles.items}>{entry.items.map((item, index) => <section className={styles.item} key={index}><header className={styles.itemHeader}><h3>Item {index + 1}</h3></header><div className={styles.sides}><SideDetails value={item.given} side="given"/><SideDetails value={item.received} side="received"/></div></section>)}</div></div>
+      <div className={styles.historyHeading}><h2>Job cards</h2><span>{entries.length} {nextCursor ? "loaded" : entries.length === 1 ? "record" : "records"}</span></div>
+      {entries.length ? [...entries].sort((a,b) => b.sequenceNumber - a.sequenceNumber).map(entry => draft?.id === entry.id
+        ? <CardEditor key={entry.id} entry={draft} onSave={save} onCancel={() => setDraft(undefined)} busy={busy}/>
+        : <article id={`setting-card-${entry.id}`} className={styles.card} key={entry.id}>
+        <div className={styles.savedDestination}>
+          {entry.polishLinks?.map(link => <Link key={link.id}
+            href={`/manager/gold/polish/after-setting/${link.workerId}?card=${link.id}`}>{link.code}</Link>)}
+        </div>
+        <div className={styles.grid}><aside className={styles.meta}><strong>{entry.jobCardCode}</strong><span>Created</span><time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))} IST</time><span>{entry.karats.map(karat => `${karat} Karat`).join(" · ")}</span>{!worker.deleted && <div className={styles.cardActions}><button className={manager.secondary} disabled={busy || draft !== undefined} onClick={() => { setDraft(entry); setError(""); }}>Edit record</button><button className={manager.danger} disabled={busy || draft !== undefined} onClick={() => setConfirmDelete(entry)}>Delete job card</button></div>}</aside><div className={styles.items}>{entry.items.map((item, index) => (
+          <section className={styles.item} key={index}>
+            <header className={styles.itemHeader}><h3>Item {index + 1}</h3></header>
+            <div className={styles.sides}>
+              <SideDetails value={item.given} side="given"/>
+              <SideDetails value={item.received} side="received" handoff={
+                <SelectionControl item={item} number={index + 1}
+                  repostable={entry.repostableItemIds?.includes(item.itemId!) ?? false}
+                  selected={selection[entry.id]?.itemIds.includes(item.itemId!) ?? false}
+                  disabled={busy || draft !== undefined || worker.deleted}
+                  onChange={checked => selectItem(entry, item.itemId!, checked)}/>
+              }/>
+            </div>
+          </section>
+        ))}</div></div>
       </article>) : <div className={manager.empty}><h3>No setting job cards yet</h3></div>}
+      {nextCursor !== null && <button type="button" className={manager.secondary} disabled={paging} onClick={() => void loadOlder()}>{paging ? "Loading…" : "Load older job cards"}</button>}
     </>}
   </div>;
 }

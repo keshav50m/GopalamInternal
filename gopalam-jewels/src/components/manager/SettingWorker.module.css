@@ -28,9 +28,10 @@
 .sku { grid-template-columns: var(--label-width) minmax(0,1fr) minmax(64px,.5fr); }
 .numbers input, .scrap input { width: 100%; }
 .materials { margin: 0 0 4px; }
-.materialRow { display: grid; grid-template-columns: var(--label-width) minmax(48px,1fr) minmax(48px,1fr) minmax(64px,1.5fr) 48px; gap: 6px; align-items: center; margin-bottom: 4px; }
+.materialRow { display: grid; grid-template-columns: calc(var(--label-width) + 2px) minmax(0,.8fr) minmax(0,.65fr) minmax(0,1fr) minmax(0,1fr) minmax(0,.65fr) 38px; gap: 4px; align-items: center; margin-bottom: 4px; }
 .rowActions { display: flex; align-items: center; gap: 2px; }
-.rowActions button { width: 22px; height: 28px; justify-content: center; }
+.materialRow input { padding-inline: 4px; font-size: 11px; }
+.page .rowActions .remove { width: 18px; height: 24px; min-height: 24px; padding: 0; flex-shrink: 0; justify-content: center; }
 .rowLabel { font-size: 12px; }
 .page .add, .page .remove, .page .removeItem { background: transparent; color: #6b5424; border: 0; padding: 5px 0; min-height: 24px; font-size: 12px; border-radius: 4px; }
 .page .remove { padding: 2px; }
@@ -59,4 +60,41 @@
 @media(max-width:1050px) { .grid { grid-template-columns: minmax(0,1fr); } .meta { border-right: 0; border-bottom: 1px solid #ddddd6; flex-direction: row; flex-wrap: wrap; align-items: center; } .cardActions { width: auto; display: flex; } }
 @media(max-width:760px) { .sides { grid-template-columns: minmax(0,1fr); } .side + .side { border-left: 0; border-top: 1px solid #ddddd6; } .side { padding: 14px; } }
 
-@media(max-width:380px) { .side { --label-width: 76px; padding: 10px; } .materialRow { grid-template-columns: var(--label-width) minmax(40px,1fr) minmax(36px,1fr) minmax(48px,1.5fr) 44px; gap: 4px; } }
+@media(max-width:380px) { .side { --label-width: 76px; padding: 10px; } }
+
+.itemHeader { flex-wrap: wrap; justify-content: flex-start; }
+.transferCheck { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; font-size: 12px; color: #64645b; cursor: pointer; }
+.transferCheck input { width: 16px; height: 16px; margin: 0; accent-color: #765c25; }
+.transferCheck:has(input:checked) { color: #6b5424; }
+.transferCheck:has(input:disabled) { cursor: default; }
+
+.itemHeader .removeItem { margin-left: auto; }
+
+.handoff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-bottom: 8px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid #ddddd6;
+}
+.handoff .transferCheck { margin: 0; }
+.handoff select { min-width: 0; max-width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid #c4c4ba; border-radius: 4px; background: white; color: inherit; font: inherit; font-size: 12px; }
+.handoff p { flex-basis: 100%; margin: 0; }
+.savedMaterials table thead th { background: #f6f6f2; color: #55554d; }
+.cardDestination { padding: 8px 12px; font-size: 12px; }
+.cardDestination label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.cardDestination select { max-width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid #c4c4ba; border-radius: 4px; background: white; color: inherit; font: inherit; }
+.cardDestination p { margin: 8px 0 0; }
+.savedDestination { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; border-bottom: 1px solid #ddddd6; }
+.savedDestination a { padding: 8px 12px; font-size: 13px; font-weight: 600; }
+.postToolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 12px 16px; margin-bottom: 20px; background: #fff; border: 1px solid #ddddd6; border-radius: 8px; }
+.postToolbar label { display: flex; align-items: center; gap: 12px; font-size: 13px; flex-wrap: wrap; }
+.postToolbar select { min-height: 36px; padding: 6px 8px; border: 1px solid #c4c4ba; border-radius: 4px; background: white; font: inherit; }
+.postToolbar span { color: #64645b; font-size: 13px; }
+.postToolbar a { font-size: 13px; }
+.footer .addItem { width: auto; margin: 0 auto 0 0; }
+.card { scroll-margin-top: 16px; }
+
+.repostHint { flex-basis: 100%; color: #696962; font-size: 12px; }

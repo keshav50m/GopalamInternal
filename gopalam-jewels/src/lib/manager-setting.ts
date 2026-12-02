@@ -1,4 +1,4 @@
-export type SettingMaterial = { weight: string; pieces: string; barcode: string };
+export type SettingMaterial = { weight: string; pieces: string; barcode: string; name: string; size: string };
 export type SettingSide = {
   item: string;
   sku: { name: string; count: string };
@@ -8,32 +8,41 @@ export type SettingSide = {
   diamonds: SettingMaterial[];
   scrap: string;
 };
-export type SettingItem = { given: SettingSide; received: SettingSide };
-export type SettingCardInput = { items: SettingItem[]; karats: number[] };
+export type SettingItem = { itemId?: string; postPolishCardId?: string; given: SettingSide; received: SettingSide; sentToAfterSettingPolish: boolean; afterPolishWorkerId?: string };
+export type SettingCardInput = { items: SettingItem[]; karats: number[]; afterPolishWorkerId?: string };
+export type PolishCardLink = { id: string; workerId: string; code: string };
+export type SettingSource = { sourceId: string; workerId: string; code: string; itemIds: string[] };
+export type SettingHandoff = { sources?: SettingSource[];
+  sourceId: string; workerId: string; code: string;
+  itemCount: number; grossWeight: string; colorStoneWeight: string; diamondWeight: string;
+};
 export type SettingCard = SettingCardInput & {
   id: string;
+  polishLinks?: PolishCardLink[];
+  /** Derived from deleted destination cards; never accepted as saved input. */
+  repostableItemIds?: string[];
   jobCardCode: string;
   sequenceNumber: number;
   revision: number;
   createdAt: string;
   updatedAt: string;
 };
-export const blankSettingMaterial = (): SettingMaterial => ({ weight: "", pieces: "", barcode: "" });
+export const blankSettingMaterial = (): SettingMaterial => ({ weight: "", pieces: "", barcode: "", name: "", size: "" });
 export function blankSettingSide(): SettingSide {
   return { item: "", sku: { name: "", count: "" }, count: "", grossWeight: "", colorStones: [blankSettingMaterial()], diamonds: [blankSettingMaterial()], scrap: "" };
 }
-export const blankSettingItem = (): SettingItem => ({ given: blankSettingSide(), received: blankSettingSide() });
+export const blankSettingItem = (): SettingItem => ({ itemId: crypto.randomUUID(), given: blankSettingSide(), received: blankSettingSide(), sentToAfterSettingPolish: false });
 
-/** Older single-item cards and material rows without barcodes remain readable. */
+/** Older single-item cards and material rows without newer attributes remain readable. */
 export function settingItems(card: { items?: SettingItem[]; given?: SettingSide; received?: SettingSide }): SettingItem[] {
-  const items = card.items ?? [{ given: card.given ?? blankSettingSide(), received: card.received ?? blankSettingSide() }];
-  return items.map(item => {
+  const items = card.items ?? [{ given: card.given ?? blankSettingSide(), received: card.received ?? blankSettingSide(), sentToAfterSettingPolish: false, afterPolishWorkerId: undefined, itemId: undefined, postPolishCardId: undefined }];
+  return items.map((item, index) => {
     const normalize = (side: SettingSide): SettingSide => ({
       ...side,
-      colorStones: side.colorStones.map(row => ({ ...row, barcode: row.barcode ?? "" })),
-      diamonds: side.diamonds.map(row => ({ ...row, barcode: row.barcode ?? "" })),
+      colorStones: side.colorStones.map(row => ({ ...row, barcode: row.barcode ?? "", name: row.name ?? "", size: row.size ?? "" })),
+      diamonds: side.diamonds.map(row => ({ ...row, barcode: row.barcode ?? "", name: row.name ?? "", size: row.size ?? "" })),
     });
-    return { given: normalize(item.given), received: normalize(item.received) };
+    return { itemId: item.itemId ?? `legacy-${index}`, ...(item.postPolishCardId && { postPolishCardId: item.postPolishCardId }), given: normalize(item.given), received: normalize(item.received), sentToAfterSettingPolish: item.sentToAfterSettingPolish ?? false, ...(item.afterPolishWorkerId && { afterPolishWorkerId: item.afterPolishWorkerId }) };
   });
 }
 
@@ -53,8 +62,12 @@ function parseSide(input: unknown, side: "given" | "received"): { data: SettingS
     for (const row of value[group]) {
       if (!row || !validNumber(row.weight, false) || !validNumber(row.pieces, true)) return { error: "Material rows need a valid weight and whole-number pieces." };
       if (row.barcode !== undefined && (typeof row.barcode !== "string" || row.barcode.length > 120)) return { error: "Use up to 120 characters for a barcode." };
+      if (row.name !== undefined && (typeof row.name !== "string" || row.name.length > 120)) return { error: "Use up to 120 characters for a material name." };
+      if (row.size !== undefined && (typeof row.size !== "string" || row.size.length > 40)) return { error: "Use up to 40 characters for a material size." };
       const barcode = row.barcode?.trim() ?? "";
-      if (row.weight.trim() || row.pieces.trim() || barcode) clean[group].push({ weight: row.weight.trim(), pieces: row.pieces.trim(), barcode });
+      const name = row.name?.trim() ?? "";
+      const size = row.size?.trim() ?? "";
+      if (row.weight.trim() || row.pieces.trim() || barcode || name || size) clean[group].push({ weight: row.weight.trim(), pieces: row.pieces.trim(), barcode, name, size });
     }
   }
   const hasValue = Boolean(clean.item || clean.sku.name || clean.sku.count || clean.count || clean.grossWeight || clean.scrap || clean.colorStones.length || clean.diamonds.length);
@@ -65,16 +78,65 @@ export function parseSettingCard(input: unknown): { data: SettingCardInput } | {
   if (!input || typeof input !== "object") return { error: "Provide a setting job card." };
   const body = input as SettingCardInput & Partial<SettingItem>;
   if (!Array.isArray(body.karats) || body.karats.length !== 1 || ![14, 18].includes(body.karats[0])) return { error: "Select exactly one purity: 14 Karat or 18 Karat." };
-  const items = body.items === undefined ? [{ given: body.given, received: body.received }] : body.items;
+  if (body.afterPolishWorkerId !== undefined && (typeof body.afterPolishWorkerId !== "string" || !/^[a-f0-9]{24}$/.test(body.afterPolishWorkerId))) {
+    return { error: "Choose a valid After setting polish worker." };
+  }
+  const items = body.items === undefined ? [{ given: body.given, received: body.received, sentToAfterSettingPolish: body.sentToAfterSettingPolish, afterPolishWorkerId: body.afterPolishWorkerId, itemId: body.itemId, postPolishCardId: body.postPolishCardId }] : body.items;
   if (!Array.isArray(items) || !items.length || items.length > 100) return { error: "Add between 1 and 100 items per job card." };
   const cleaned: SettingItem[] = [];
-  for (const item of items) {
+  const ids = new Set<string>();
+  for (const [index, item] of items.entries()) {
     if (!item || typeof item !== "object") return { error: "Invalid item details." };
+    if (item.sentToAfterSettingPolish !== undefined && typeof item.sentToAfterSettingPolish !== "boolean") return { error: "After setting polish status must be checked or unchecked." };
+    if (item.afterPolishWorkerId !== undefined && (typeof item.afterPolishWorkerId !== "string" || !/^[a-f0-9]{24}$/.test(item.afterPolishWorkerId))) {
+      return { error: "Choose a valid After setting polish worker." };
+    }
+    const itemId = item.itemId ?? `legacy-${index}`;
+    if (typeof itemId !== "string" || !/^[a-zA-Z0-9-]{1,80}$/.test(itemId) || ids.has(itemId)) return { error: "Invalid or duplicate item identity." };
+    ids.add(itemId);
+    if (item.postPolishCardId !== undefined && (typeof item.postPolishCardId !== "string" || !/^[a-f0-9]{24}$/.test(item.postPolishCardId))) return { error: "Invalid linked polish card." };
     const given = parseSide(item.given, "given");
     if ("error" in given) return given;
     const received = parseSide(item.received, "received");
     if ("error" in received) return received;
-    if (given.hasValue || received.hasValue) cleaned.push({ given: given.data, received: received.data });
+    const sentToAfterSettingPolish = item.sentToAfterSettingPolish ?? false;
+    if (sentToAfterSettingPolish && !given.hasValue && !received.hasValue) return { error: "Enter details for every item assigned to After setting polish." };
+    if (given.hasValue || received.hasValue) cleaned.push({ itemId, ...(item.postPolishCardId && { postPolishCardId: item.postPolishCardId }), given: given.data, received: received.data, sentToAfterSettingPolish, ...(item.afterPolishWorkerId && { afterPolishWorkerId: item.afterPolishWorkerId }) });
   }
-  return cleaned.length ? { data: { items: cleaned, karats: [body.karats[0]] } } : { error: "Enter at least one given or received detail." };
+  return cleaned.length ? { data: { items: cleaned, karats: [body.karats[0]], ...(body.afterPolishWorkerId && { afterPolishWorkerId: body.afterPolishWorkerId }) } } : { error: "Enter at least one given or received detail." };
+}
+
+export function commonPolishWorker(card: SettingCardInput) {
+  if (card.afterPolishWorkerId) return card.afterPolishWorkerId;
+  const assigned = new Set(card.items.flatMap(item => item.afterPolishWorkerId ? [item.afterPolishWorkerId] : []));
+  return assigned.size === 1 ? assigned.values().next().value : undefined;
+}
+
+
+export function hasReceivedDetails(item: SettingItem) {
+  const side = item.received;
+  return Boolean(side.grossWeight.trim() || side.scrap.trim()
+    || [...side.colorStones, ...side.diamonds].some(row => row.weight.trim() || row.pieces.trim() || row.barcode.trim() || row.name?.trim() || row.size?.trim()));
+}
+
+/** Exact six-decimal arithmetic for validated Setting weights. */
+export function sumWeights(weights: string[]) {
+  let units = BigInt(0);
+  for (const weight of weights) {
+    const [whole = "", fraction = ""] = weight.trim().split(".");
+    units += BigInt((whole + fraction.padEnd(6, "0")) || "0");
+  }
+  const digits = units.toString().padStart(7, "0");
+  const fraction = digits.slice(-6).replace(/0+$/, "");
+  return fraction ? `${digits.slice(0, -6)}.${fraction}` : digits.slice(0, -6);
+}
+
+/** Polish receives only the materials recorded on Setting's Received side. */
+export function postedTotals(items: SettingItem[]) {
+  return {
+    itemCount: items.length,
+    grossWeight: sumWeights(items.map(item => item.received.grossWeight)),
+    colorStoneWeight: sumWeights(items.flatMap(item => item.received.colorStones.map(row => row.weight))),
+    diamondWeight: sumWeights(items.flatMap(item => item.received.diamonds.map(row => row.weight))),
+  };
 }

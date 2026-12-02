@@ -1,3 +1,5 @@
+import type { SettingHandoff } from "./manager-setting";
+
 export type FilingField = { id: string; label: string };
 export type FilingValue = {
   fieldId: string;
@@ -9,7 +11,7 @@ export type FilingValue = {
   givenPosition?: number;
   receivedPosition?: number;
 };
-export type FilingEntry = { id: string; jobCardCode?: string; sequenceNumber?: number; karats?: number[]; date: string; givenDate?: string; receivedDate?: string; values: FilingValue[]; revision: number; createdAt: string; updatedAt: string };
+export type FilingEntry = { settingHandoff?: SettingHandoff; id: string; jobCardCode?: string; sequenceNumber?: number; karats?: number[]; date: string; givenDate?: string; receivedDate?: string; values: FilingValue[]; revision: number; createdAt: string; updatedAt: string };
 export type FilingSide = "given" | "received";
 export type FilingRow = { fieldName: string; value: string; side: FilingSide };
 export const FILING_ROWS_PER_SIDE = 100;
