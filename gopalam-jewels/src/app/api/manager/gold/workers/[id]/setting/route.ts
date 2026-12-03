@@ -5,7 +5,7 @@ import { nextJobCardNumber } from "@/lib/jobCardSequence";
 import { settingCardsWithPostingStatus, PolishHandoffError, syncPolishHandoff } from "@/lib/manager-polish-handoff";
 import { filingCollections as polishCollections } from "@/lib/manager-post-polish-store";
 import { loadSettingPage, SettingPageError } from "@/lib/manager-setting-page";
-import { commonPolishWorker, hasReceivedDetails, parseSettingCard, settingItems } from "@/lib/manager-setting";
+import { commonPolishWorker, hasReceivedDetails, parseSettingCard, settingPostingItems, settingItems } from "@/lib/manager-setting";
 import { settingCollections, type SettingDocument } from "@/lib/manager-setting-store";
 
 type Context = { params: Promise<{ id: string }> };
@@ -57,14 +57,38 @@ async function mutate(request: NextRequest, { params }: Context, action: "create
       if (selector && !previous) throw new SettingError("This job card changed elsewhere. Reload and try again.", 409);
       const previousItems = previous ? settingItems(previous) : [];
       if (data) {
-        const previousById = new Map(previousItems.map(item => [item.itemId, item]));
-        for (const item of data.items) {
+        const previousById = new Map(settingPostingItems({ items: previousItems }).map(item => [item.itemId, item]));
+        for (const item of settingPostingItems(data)) {
           const old = previousById.get(item.itemId);
           if (old?.postPolishCardId) {
             item.postPolishCardId = old.postPolishCardId;
             item.sentToAfterSettingPolish = old.sentToAfterSettingPolish;
             item.afterPolishWorkerId = old.afterPolishWorkerId;
           } else if (item.postPolishCardId) throw new SettingError("Invalid posted item link.", 400);
+        }
+      }
+      if (data) {
+        const receiptParents = new Map(previousItems.flatMap(item => (item.receipts ?? []).map(receipt => [receipt.receiptId, item.itemId] as const)));
+        const oldReceipts = new Map(previousItems.flatMap(item => item.receipts ?? []).map(receipt => [receipt.receiptId, receipt]));
+        const oldPosting = new Map(settingPostingItems({ items: previousItems }).map(item => [item.itemId, item]));
+        for (const item of data.items) {
+          if (oldReceipts.has(item.itemId!)) throw new SettingError("Keep each SKU under its original item.", 400);
+          const oldItem = previousItems.find(row => row.itemId === item.itemId);
+          if (hasReceivedDetails(item) || item.received.sku.count) Object.assign(item, {
+            receiptCreatedAt: oldItem?.receiptCreatedAt ?? now.toISOString(),
+            receiptCreatedBy: oldItem?.receiptCreatedBy ?? actor, receiptUpdatedAt: now.toISOString(), receiptUpdatedBy: actor,
+          });
+          if (oldItem?.postedAt) Object.assign(item, { postedAt: oldItem.postedAt, postedBy: oldItem.postedBy });
+          const old = oldPosting.get(item.itemId);
+          if (old?.postPolishCardId) Object.assign(item, { postPolishCardId: old.postPolishCardId, sentToAfterSettingPolish: old.sentToAfterSettingPolish, afterPolishWorkerId: old.afterPolishWorkerId });
+          for (const receipt of item.receipts ?? []) {
+            if (receiptParents.has(receipt.receiptId) && receiptParents.get(receipt.receiptId) !== item.itemId) throw new SettingError("Keep each SKU under its original item.", 400);
+            const previousReceipt = oldReceipts.get(receipt.receiptId);
+            const old = oldPosting.get(receipt.receiptId);
+            if (!old?.postPolishCardId && (receipt.sentToAfterSettingPolish || receipt.postPolishCardId)) throw new SettingError("Save the SKU, then use Post to After setting polish.", 400);
+            if (old?.postPolishCardId) Object.assign(receipt, { postPolishCardId: old.postPolishCardId, sentToAfterSettingPolish: old.sentToAfterSettingPolish, afterPolishWorkerId: old.afterPolishWorkerId });
+            Object.assign(receipt, { ...(previousReceipt?.postedAt && { postedAt: previousReceipt.postedAt, postedBy: previousReceipt.postedBy }), createdAt: previousReceipt?.createdAt ?? now.toISOString(), createdBy: previousReceipt?.createdBy ?? actor, updatedAt: now.toISOString(), updatedBy: actor });
+          }
         }
       }
       const previousDestinations = new Set(previousItems.flatMap(item => item.afterPolishWorkerId ? [item.afterPolishWorkerId] : []));
@@ -91,8 +115,8 @@ async function mutate(request: NextRequest, { params }: Context, action: "create
         items = items.map((row, index) => index === body.itemIndex
           ? { ...row, sentToAfterSettingPolish: body.sent, afterPolishWorkerId: destination } : row);
       }
-      if (items.some(item => {
-        const old = previousItems.find(previous => previous.itemId === item.itemId);
+      if (settingPostingItems({ items }).some(item => {
+        const old = settingPostingItems({ items: previousItems }).find(previous => previous.itemId === item.itemId);
         return item.sentToAfterSettingPolish && !hasReceivedDetails(item) && (!old?.sentToAfterSettingPolish || hasReceivedDetails(old));
       })) {
         throw new SettingError("Received details are required for items sent to polish.", 400);

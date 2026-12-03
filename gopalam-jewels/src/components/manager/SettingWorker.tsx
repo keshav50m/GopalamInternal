@@ -4,7 +4,7 @@ import Link from "next/link";
 import { formatWeight } from "@/lib/manager-weight-format";
 import { memo, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft, Plus, X } from "lucide-react";
-import { applySettingPostingUpdate, blankSettingItem, blankSettingMaterial, hasReceivedDetails, settingItems, parseSettingCard, type SettingItem, type SettingSide, type SettingCard, type SettingCardInput, type SettingPostingUpdate } from "@/lib/manager-setting";
+import { settingPostingItems, pendingSettingCount, blankSettingSide, settingCardCompleted, settingItemsInDisplayOrder, applySettingPostingUpdate, blankSettingItem, blankSettingMaterial, hasReceivedDetails, settingItems, parseSettingCard, type SettingItem, type SettingSide, type SettingCard, type SettingCardInput, type SettingPostingUpdate } from "@/lib/manager-setting";
 import type { SettingWorkerData } from "@/lib/manager-setting-page";
 import DismissibleNotice from "./DismissibleNotice";
 import GoldStageNav from "./GoldStageNav";
@@ -20,7 +20,6 @@ const MATERIAL_FIELDS = [
   { key: "name", label: "Name", placeholder: "Name", inputMode: "text", maxLength: 120 },
   { key: "size", label: "Size", placeholder: "Size", inputMode: "text", maxLength: 40 },
 ] as const;
-const SIDES = [{ key: "given", label: "Given to worker" }, { key: "received", label: "Received from worker" }] as const;
 const dateFormat = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 
 function Materials({ side, group, value, disabled, onChange }: {
@@ -42,7 +41,7 @@ function Materials({ side, group, value, disabled, onChange }: {
 }
 
 function SelectionControl({ item, number, selected, repostable, disabled, onChange }: {
-  item: SettingItem; number: number; selected: boolean; repostable: boolean; disabled: boolean; onChange: (checked: boolean) => void;
+  item: SettingItem; number: number | string; selected: boolean; repostable: boolean; disabled: boolean; onChange: (checked: boolean) => void;
 }) {
   if (!hasReceivedDetails(item)) return null;
   return <div className={styles.handoff}><label className={styles.transferCheck}>
@@ -53,9 +52,9 @@ function SelectionControl({ item, number, selected, repostable, disabled, onChan
   </label>{repostable && <span className={styles.repostHint}>Polish card deleted · Select to post again</span>}</div>;
 }
 
-function SideEditor({ side, value, disabled, onChange, itemNumber, handoff }: { handoff?: ReactNode; side: SideName; value: SettingSide; disabled: boolean; onChange: (side: SettingSide) => void; itemNumber: number }) {
+function SideEditor({ side, value, disabled, onChange, itemNumber, receiptNumber, handoff }: { receiptNumber?: number; handoff?: ReactNode; side: SideName; value: SettingSide; disabled: boolean; onChange: (side: SettingSide) => void; itemNumber: number }) {
   const title = side === "given" ? "Given to worker" : "Received from worker";
-  const context = `Item ${itemNumber} ${title}`;
+  const context = `Item ${itemNumber}${receiptNumber ? ` SKU ${receiptNumber}` : ""} ${title}`;
   return <section className={styles.side} aria-label={context}>
     {handoff}
     <h3>{title}</h3>
@@ -84,11 +83,27 @@ const SideValues = memo(function SideValues({ value, side }: { value: SettingSid
   </>;
 });
 
+function ReceiptEditor({ item, number, busy, onChange }: { item: SettingItem; number: number; busy: boolean; onChange: (changes: Partial<SettingItem>) => void }) {
+  const receipts = item.receipts ?? [];
+  return <div className={styles.receipts}>
+    <p className={styles.receiptSummary}>Received {Number(item.received.sku.count || 0) + receipts.reduce((sum,row)=>sum+Number(row.received.sku.count || 0),0)} / {item.given.sku.count || "0"} · Pending {pendingSettingCount(item)}</p>
+    {receipts.length > 0 && <h4>SKU 1</h4>}
+    <SideEditor itemNumber={number} side="received" value={item.received} disabled={busy} onChange={received=>onChange({received})}/>
+    {receipts.map((receipt,index)=><section className={styles.receipt} key={receipt.receiptId} aria-label={`Item ${number} SKU ${index+2}`}>
+      <header className={styles.itemHeader}><h4>SKU {index+2}</h4>{!receipt.postPolishCardId && <button type="button" className={styles.removeItem} disabled={busy} onClick={()=>onChange({receipts:receipts.filter(row=>row.receiptId!==receipt.receiptId)})}>Remove SKU</button>}</header>
+      <SideEditor itemNumber={number} receiptNumber={index+2} side="received" value={receipt.received} disabled={busy} onChange={received=>onChange({receipts:receipts.map(row=>row.receiptId===receipt.receiptId?{...row,received}:row)})}/>
+    </section>)}
+    {pendingSettingCount(item) > 0 && <button type="button" className={manager.secondary} disabled={busy || receipts.length>=99} onClick={()=>onChange({receivedWeightMode:true,receipts:[...receipts,{receiptId:crypto.randomUUID(),received:blankSettingSide(),allocatedColorStoneWeight:"",allocatedDiamondWeight:"",sentToAfterSettingPolish:false}]})}><Plus size={14}/>Add SKU</button>}
+  </div>;
+}
+
+const newReceiptItem = (): SettingItem => ({ ...blankSettingItem(), receipts: [], receivedWeightMode: true });
+
 function CardEditor({ entry, onCancel, onSave, busy }: {
   entry: SettingCard | null; onCancel: () => void; onSave: (data: SettingCardInput) => Promise<void>;
   busy: boolean;
 }) {
-  const [data, setData] = useState<SettingCardInput>(() => entry ? { items: structuredClone(settingItems(entry)), karats: [...entry.karats], afterPolishWorkerId: entry.afterPolishWorkerId } : { items: [blankSettingItem()], karats: [] });
+  const [data, setData] = useState<SettingCardInput>(() => entry ? { items: structuredClone(settingItems(entry)).map(item=>({...item,receipts:item.receipts ?? [],receivedWeightMode:true})), karats: [...entry.karats], afterPolishWorkerId: entry.afterPolishWorkerId } : { items: [newReceiptItem()], karats: [] });
   const [error, setError] = useState("");
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -103,7 +118,7 @@ function CardEditor({ entry, onCancel, onSave, busy }: {
   }
   return <form onSubmit={save} className={styles.card} aria-label={entry ? "Edit setting job card" : "New setting job card"}>
     <header className={styles.cardHeader}><h2>{entry ? `Edit ${entry.jobCardCode}` : "New setting job card"}</h2><fieldset className={styles.karats}><legend>Gold purity · Select one</legend>{[9, 14, 18, 22].map(karat => <label key={karat}><input type="checkbox" checked={data.karats.includes(karat)} disabled={busy} onChange={event => setData({ ...data, karats: event.target.checked ? [...data.karats, karat] : data.karats.filter(value => value !== karat) })}/>{karat} Karat</label>)}</fieldset></header>
-    <div className={styles.grid}><aside className={styles.meta}><span>Created</span>{entry ? <time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))} IST</time> : <span>Set on save</span>}<span>{data.items.length} {data.items.length === 1 ? "item" : "items"}</span><button className={styles.addItem} type="button" disabled={busy || data.items.length >= 100} onClick={() => setData(current => ({ ...current, items: [...current.items, blankSettingItem()] }))}><Plus size={16}/>Add item</button></aside><div className={styles.items}>
+    <div className={styles.grid}><aside className={styles.meta}><span>Created</span>{entry ? <time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))} IST</time> : <span>Set on save</span>}<span>{data.items.length} {data.items.length === 1 ? "item" : "items"}</span><button className={styles.addItem} type="button" disabled={busy || data.items.length >= 100} onClick={() => setData(current => ({ ...current, items: [...current.items, newReceiptItem()] }))}><Plus size={16}/>Add item</button></aside><div className={styles.items}>
       {data.items.map((item, index) => {
         function updateItem(changes: Partial<SettingItem>) {
           setData(current => ({
@@ -120,16 +135,15 @@ function CardEditor({ entry, onCancel, onSave, busy }: {
             </button>}
           </header>
           <div className={styles.sides}>
-            {SIDES.map(({ key }) => <SideEditor key={key} itemNumber={index + 1} side={key}
-              value={item[key]} disabled={busy} onChange={value => updateItem({ [key]: value })}
-              />)}
+            <SideEditor itemNumber={index+1} side="given" value={item.given} disabled={busy} onChange={given=>updateItem({given})}/>
+            <ReceiptEditor item={item} number={index+1} busy={busy} onChange={updateItem}/>
           </div>
         </section>;
       })}
     </div></div>
     <footer className={styles.footer}><button type="button" className={styles.addItem}
       disabled={busy || data.items.length >= 100}
-      onClick={() => setData(current => ({ ...current, items: [...current.items, blankSettingItem()] }))}>
+      onClick={() => setData(current => ({ ...current, items: [...current.items, newReceiptItem()] }))}>
       <Plus size={16}/>Add item</button>{error && <p role="alert" className={manager.error}>{error}</p>}<div className={manager.actions}><button type="button" disabled={busy} className={manager.secondary} onClick={onCancel}>Cancel</button><button disabled={busy}>{busy ? "Saving…" : "Save job card"}</button></div></footer>
   </form>;
 }
@@ -156,7 +170,7 @@ export default function SettingWorker({ workerId, cardId, initialData, initialEr
   const [error, setError] = useState(initialError);
   const [message, setMessage] = useState("");
   const endpoint = `/api/manager/gold/workers/${workerId}/setting`;
-  const sortedEntries = useMemo(() => [...entries].sort((a, b) => b.sequenceNumber - a.sequenceNumber), [entries]);
+  const sortedEntries = useMemo(() => [...entries].sort((a, b) => Number(settingCardCompleted(a)) - Number(settingCardCompleted(b)) || b.sequenceNumber - a.sequenceNumber), [entries]);
   useEffect(() => {
     if (cardId) document.getElementById(`setting-card-${cardId.toLowerCase()}`)?.scrollIntoView({ block: "start" });
   }, [cardId]);
@@ -200,6 +214,20 @@ export default function SettingWorker({ workerId, cardId, initialData, initialEr
       else delete next[entry.id];
       return next;
     });
+  }
+
+  async function setCompleted(entry: SettingCard, itemId: string, completed: boolean) {
+    setBusy(true); setError("");
+    try {
+      const response = await fetch(`${endpoint}/completion`, { method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: entry.id, revision: entry.revision, itemId, completed }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Unable to update completion.");
+      setEntries(current => current.map(card => card.id === entry.id ? { ...card, revision: result.revision, updatedAt: result.updatedAt,
+        items: card.items.map(item => item.itemId === itemId ? { ...item, completed } : item) } : card));
+      setSelection(current => current[entry.id] ? { ...current, [entry.id]: { ...current[entry.id], revision: result.revision } } : current);
+    } catch (error) { setError(error instanceof Error ? error.message : "Unable to update completion."); }
+    finally { setBusy(false); }
   }
 
   async function postSelection() {
@@ -256,27 +284,35 @@ export default function SettingWorker({ workerId, cardId, initialData, initialEr
       <div className={styles.historyHeading}><h2>Job cards</h2><span>{entries.length} {nextCursor ? "loaded" : entries.length === 1 ? "record" : "records"}</span></div>
       {entries.length ? sortedEntries.map(entry => draft?.id === entry.id
         ? <CardEditor key={entry.id} entry={draft} onSave={save} onCancel={() => setDraft(undefined)} busy={busy}/>
-        : <JobCardDisclosure id={`setting-card-${entry.id}`} key={entry.id} code={entry.jobCardCode}
+        : <JobCardDisclosure id={`setting-card-${entry.id}`} key={entry.id} code={`${settingCardCompleted(entry) ? "✓ " : ""}${entry.jobCardCode}`}
           createdAt={entry.createdAt} karats={entry.karats} expanded={expanded.has(entry.id)}
-          detail={`${entry.items.length} ${entry.items.length === 1 ? "item" : "items"}${selection[entry.id]?.itemIds.length ? ` · ${selection[entry.id].itemIds.length} selected` : ""}`}
+          detail={`${settingCardCompleted(entry) ? "Completed · " : ""}${entry.items.length} ${entry.items.length === 1 ? "item" : "items"}${selection[entry.id]?.itemIds.length ? ` · ${selection[entry.id].itemIds.length} selected` : ""}`}
           onToggle={() => setExpanded(current => { const next = new Set(current); if (next.has(entry.id)) next.delete(entry.id); else next.add(entry.id); return next; })}>
         {() => <>
         <div className={styles.savedDestination}>
           {entry.polishLinks?.map(link => <Link key={link.id}
             href={`/manager/gold/polish/after-setting/${link.workerId}?card=${link.id}`}>{link.code}</Link>)}
         </div>
-        <div className={styles.grid}><aside className={styles.meta}><strong>{entry.jobCardCode}</strong><span>Created</span><time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))} IST</time><span>{entry.karats.map(karat => `${karat} Karat`).join(" · ")}</span>{!worker.deleted && <div className={styles.cardActions}><button className={manager.secondary} disabled={busy || draft !== undefined} onClick={() => { setDraft(entry); setError(""); }}>Edit record</button><button className={manager.danger} disabled={busy || draft !== undefined} onClick={() => setConfirmDelete(entry)}>Delete job card</button></div>}</aside><div className={styles.items}>{entry.items.map((item, index) => (
-          <section className={styles.item} key={index}>
-            <header className={styles.itemHeader}><h3>Item {index + 1}</h3></header>
+        <div className={styles.grid}><aside className={styles.meta}><strong>{entry.jobCardCode}</strong><span>Created</span><time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))} IST</time><span>{entry.karats.map(karat => `${karat} Karat`).join(" · ")}</span>{!worker.deleted && <div className={styles.cardActions}><button className={manager.secondary} disabled={busy || draft !== undefined} onClick={() => { setDraft(entry); setError(""); }}>Edit record</button><button className={manager.danger} disabled={busy || draft !== undefined} onClick={() => setConfirmDelete(entry)}>Delete job card</button></div>}</aside><div className={styles.items}>{settingItemsInDisplayOrder(entry.items).map(({ item, index }) => (
+          <section className={styles.item} key={item.itemId}>
+            <header className={styles.itemHeader}><h3>Item {index + 1}</h3><label className={styles.completion}><input type="checkbox" aria-label={`Mark item ${index + 1} completed`} checked={item.completed ?? false} disabled={busy || draft !== undefined || worker.deleted} onChange={event => void setCompleted(entry, item.itemId!, event.target.checked)}/>Completed</label></header>
             <div className={styles.sides}>
               <SideDetails value={item.given} side="given"/>
-              <SideDetails value={item.received} side="received" handoff={
-                <SelectionControl item={item} number={index + 1}
-                  repostable={entry.repostableItemIds?.includes(item.itemId!) ?? false}
-                  selected={selection[entry.id]?.itemIds.includes(item.itemId!) ?? false}
-                  disabled={busy || draft !== undefined || worker.deleted}
-                  onChange={checked => selectItem(entry, item.itemId!, checked)}/>
-              }/>
+              <div className={styles.receipts}>
+                <p className={styles.receiptSummary}>Received {Number(item.received.sku.count || 0) + (item.receipts ?? []).reduce((sum,row)=>sum+Number(row.received.sku.count || 0),0)} / {item.given.sku.count || "0"} · Pending {pendingSettingCount(item)}</p>
+                {settingPostingItems({items:[item]}).map((receipt,receiptIndex)=><section className={styles.receipt} key={receipt.itemId}>
+                  {(item.receipts?.length ?? 0)>0 && <h4>SKU {receiptIndex+1}</h4>}
+                  {(receiptIndex === 0 ? item.receiptCreatedAt : item.receipts?.[receiptIndex-1]?.createdAt) && <p className={styles.receiptSummary}>Recorded {dateFormat.format(new Date((receiptIndex === 0 ? item.receiptCreatedAt : item.receipts![receiptIndex-1].createdAt)!))} IST</p>}
+                  <SideDetails value={receipt.received} side="received" handoff={
+                    <SelectionControl item={receipt} number={`${index+1}${receiptIndex ? ` SKU ${receiptIndex+1}` : ""}`}
+                      repostable={entry.repostableItemIds?.includes(receipt.itemId!) ?? false}
+                      selected={selection[entry.id]?.itemIds.includes(receipt.itemId!) ?? false}
+                      disabled={busy || draft !== undefined || worker.deleted}
+                      onChange={checked=>selectItem(entry,receipt.itemId!,checked)}/>
+                  }/>
+                  {receipt.postPolishCardId && entry.polishLinks?.filter(link=>link.id===receipt.postPolishCardId).map(link=><Link className={styles.receiptLink} key={link.id} href={`/manager/gold/polish/after-setting/${link.workerId}?card=${link.id}`}>{link.code}</Link>)}
+                </section>)}
+              </div>
             </div>
           </section>
         ))}</div></div>

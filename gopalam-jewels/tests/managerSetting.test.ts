@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { blankSettingSide, blankSettingItem, parseSettingCard, settingItems, hasReceivedDetails, postedTotals, sumWeights } from '../src/lib/manager-setting.ts';
+import { settingPostingItems, updateReceiptPosting, pendingSettingCount, settingCardCompleted, settingItemsInDisplayOrder, blankSettingSide, blankSettingItem, parseSettingCard, settingItems, hasReceivedDetails, postedTotals, sumWeights } from '../src/lib/manager-setting.ts';
 const card = () => ({ items: [{ sentToAfterSettingPolish: false, given: { ...blankSettingSide(), item:'Ring', sku:{name:'RG-1',count:'2'}, count:'2', grossWeight:'12.500', colorStones:[{weight:'.25',pieces:'3',barcode:'00123'},{weight:'0.125',pieces:'2',barcode:'CS-02'}], diamonds:[{weight:'.1',pieces:'4',barcode:'DI-01'}] }, received:blankSettingSide() }], karats:[18] });
 test('Received SKU count survives normalization and edits without changing weight totals', () => {
   const value = card();
@@ -224,4 +224,58 @@ test('Items sent sums selected Received SKU counts without falling back to Given
  assert.equal(postedTotals([a,b]).itemCount,2);
  b.received.sku.count=''; assert.equal(postedTotals([b]).skuCount,0);
  b.received.sku.count='0'; assert.equal(postedTotals([b]).skuCount,0);
+});
+
+test('completion persists through edits, is reversible and never changes polish totals', () => {
+ const a=blankSettingItem(), b=blankSettingItem();
+ a.given.item='Ring'; b.given.item='Chain';
+ const baseline=postedTotals([a,b]);
+ a.completed=true;
+ const parsed=parseSettingCard({items:[a,b],karats:[14]});
+ assert.ok('data' in parsed);
+ if ('data' in parsed) {
+   assert.equal(settingItems(parsed.data)[0].completed,true);
+   assert.deepEqual(postedTotals(parsed.data.items),baseline);
+   assert.equal(settingCardCompleted(parsed.data),false);
+   assert.deepEqual(settingItemsInDisplayOrder(parsed.data.items).map(row=>row.index),[1,0]);
+   parsed.data.items[1].completed=true;
+   assert.equal(settingCardCompleted(parsed.data),true);
+   parsed.data.items[0].completed=false;
+   assert.equal(settingCardCompleted(parsed.data),false);
+ }
+ assert.equal(settingCardCompleted({items:[]}),false);
+ assert.ok('error' in parseSettingCard({items:[{...a,completed:'true'}],karats:[14]}));
+});
+
+test('partial receipts retain identities, explicit allocations and independent posting', () => {
+ const item=blankSettingItem(); item.given.item='Ring'; item.given.sku.count='5';
+ item.given.diamonds[0].weight='1'; item.received.sku.count='4'; item.received.grossWeight='4.110';
+ item.allocatedColorStoneWeight='0'; item.allocatedDiamondWeight='.8';
+ item.receipts=[{receiptId:'second-receipt',received:{...blankSettingSide(),sku:{name:'',count:'1'},grossWeight:'.964'},allocatedColorStoneWeight:'0',allocatedDiamondWeight:'.2',sentToAfterSettingPolish:false}];
+ const parsed=parseSettingCard({items:[item],karats:[14]}); assert.ok('data' in parsed);
+ if (!('data' in parsed)) return;
+ const saved=settingItems(parsed.data)[0]; assert.equal(pendingSettingCount(saved),0);
+ const receipts=settingPostingItems(parsed.data); assert.equal(receipts.length,2);
+ assert.equal(postedTotals([receipts[0]]).skuCount,4); assert.equal(postedTotals([receipts[1]]).skuCount,1);
+ assert.equal(postedTotals(receipts).diamondWeight,'1'); assert.equal(postedTotals(receipts).grossWeight,'5.074');
+ const link={id:'123456789012345678901234',workerId:'123456789012345678901235',code:'POL-AS-000001'};
+ const posted=updateReceiptPosting(parsed.data.items,['second-receipt'],link,{at:'2026-12-03T00:00:00Z',by:'actor'});
+ assert.equal(posted[0].sentToAfterSettingPolish,false); assert.equal(posted[0].receipts![0].postPolishCardId,link.id);
+ assert.equal(posted[0].receipts![0].postedBy,'actor');
+ assert.equal(pendingSettingCount({...saved,receipts:[]}),1);
+ for (const invalid of [ {...item,receipts:[{...item.receipts[0],receiptId:item.itemId!}]}, {...item,receipts:[{...item.receipts[0],received:{...item.receipts[0].received,sku:{name:'',count:'2'}}}]}, {...item,allocatedDiamondWeight:'1'}, {...item,allocatedDiamondWeight:''} ]) assert.ok('error' in parseSettingCard({items:[invalid],karats:[14]}));
+});
+
+test('SKU blocks use their own Received material weights directly without allocation inputs', () => {
+ const item=blankSettingItem(); item.given.item='Ring'; item.given.sku.count='5'; item.given.diamonds[0].weight='9';
+ item.receivedWeightMode=true; item.received.sku.count='4'; item.received.grossWeight='4.110'; item.received.diamonds[0].weight='.8';
+ item.receipts=[{receiptId:'sku-two',received:{...blankSettingSide(),sku:{name:'',count:'1'},grossWeight:'.964',diamonds:[{weight:'.12',pieces:'1',barcode:'D',name:'',size:''}]},allocatedColorStoneWeight:'',allocatedDiamondWeight:'',sentToAfterSettingPolish:false}];
+ const result=parseSettingCard({items:[item],karats:[14]}); assert.ok('data' in result);
+ if ('data' in result) {
+  const blocks=settingPostingItems(result.data);
+  assert.equal(postedTotals([blocks[0]]).diamondWeight,'0.8');
+  assert.equal(postedTotals([blocks[1]]).diamondWeight,'0.12');
+  assert.equal(postedTotals(blocks).diamondWeight,'0.92');
+  assert.equal(pendingSettingCount(result.data.items[0]),0);
+ }
 });

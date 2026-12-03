@@ -287,3 +287,6 @@
 
 .page .loadOlder { margin-top: 16px; }
 .settingSource { display: block; margin: 0 16px 12px 20px; font-size: 13px; font-weight: 600; }
+
+.completion { display: flex; align-items: center; gap: 8px; padding: 16px 12px 0 20px; font-size: 12px; color: #55554d; cursor: pointer; }
+.completion input { width: 16px; height: 16px; accent-color: #765c25; }

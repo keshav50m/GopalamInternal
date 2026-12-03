@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addGoldBalance } from '../src/lib/manager-gold.ts';
-import { validateJobCardKarat, FILING_ROWS_PER_SIDE, parseFilingRows, validDate, validateFilingEntry } from '../src/lib/manager-filing.ts';
+import { compareJobCardCompletion, type FilingEntry, validateJobCardKarat, FILING_ROWS_PER_SIDE, parseFilingRows, validDate, validateFilingEntry } from '../src/lib/manager-filing.ts';
 const row = { fieldId: '012345678901234567890123', label: 'Weight (g)', given: '10.250', received: '' };
 test('balance additions accumulate exactly and never replace the existing amount', () => {
   assert.equal(addGoldBalance('100.250', '20.125'), '120.375');
@@ -77,4 +77,12 @@ test('saving a job card requires exactly one supported karat', () => {
   for (const value of [undefined, null, [], [14,18], [14,14], [18,18], [10], ["14"], "18"]) {
     assert.ok(validateJobCardKarat(value));
   }
+});
+
+test('completed job cards sort after unchecked cards and can return to active order', () => {
+ const a={id:'a',completed:true} as FilingEntry, b={id:'b',completed:false} as FilingEntry;
+ assert.deepEqual([a,b].sort(compareJobCardCompletion).map(card=>card.id),['b','a']);
+ a.completed=false;
+ assert.equal(compareJobCardCompletion(a,b),0);
+ assert.equal(compareJobCardCompletion({id:'old'} as FilingEntry,b),0);
 });

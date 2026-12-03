@@ -99,3 +99,15 @@
 .card { scroll-margin-top: 16px; }
 
 .repostHint { flex-basis: 100%; color: #696962; font-size: 12px; }
+
+.completion { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12px; color: #55554d; cursor: pointer; }
+.completion input { width: 16px; height: 16px; accent-color: #765c25; }
+
+.receipts { min-width: 0; border-left: 1px solid #ddddd6; padding: 12px; }
+.receipts .side { padding: 0; border: 0; }
+.receipt + .receipt { border-top: 1px solid #ddddd6; margin-top: 16px; padding-top: 12px; }
+.receipt h4, .receipts > h4 { margin: 0 0 12px; font-size: 13px; font-weight: 600; }
+.receiptSummary, .allocations p { font-size: 12px; color: #696962; margin: 0 0 12px; }
+.allocations { padding: 12px 0; }
+.receiptLink { display: inline-block; margin: 8px 0; font-size: 12px; }
+@media(max-width:760px) { .receipts { border-left: 0; border-top: 1px solid #ddddd6; } }

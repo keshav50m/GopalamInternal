@@ -11,7 +11,7 @@ export type FilingValue = {
   givenPosition?: number;
   receivedPosition?: number;
 };
-export type FilingEntry = { settingHandoff?: SettingHandoff; id: string; jobCardCode?: string; sequenceNumber?: number; karats?: number[]; date: string; givenDate?: string; receivedDate?: string; values: FilingValue[]; revision: number; createdAt: string; updatedAt: string };
+export type FilingEntry = { completed?: boolean; settingHandoff?: SettingHandoff; id: string; jobCardCode?: string; sequenceNumber?: number; karats?: number[]; date: string; givenDate?: string; receivedDate?: string; values: FilingValue[]; revision: number; createdAt: string; updatedAt: string };
 export type FilingWorkerData = {
   worker: { id: string; name: string; deleted: boolean };
   fields: FilingField[];
@@ -100,4 +100,8 @@ export function validateJobCardKarat(value: unknown): string | null {
     return "Select one purity: 9, 14, 18 or 22 Karat.";
   }
   return null;
+}
+
+export function compareJobCardCompletion(a: FilingEntry, b: FilingEntry) {
+  return Number(!!a.completed) - Number(!!b.completed);
 }

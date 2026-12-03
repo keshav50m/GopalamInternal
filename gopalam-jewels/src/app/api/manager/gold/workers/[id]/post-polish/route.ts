@@ -1,6 +1,6 @@
 import { loadPostPolishPage, PolishPageError } from "@/lib/manager-post-polish-page";
 import { postedTotals } from "@/lib/manager-polish-handoff";
-import { settingItems, SETTING_HANDOFF_CALCULATION_VERSION } from "@/lib/manager-setting";
+import { settingPostingItems, SETTING_HANDOFF_CALCULATION_VERSION } from "@/lib/manager-setting";
 import type { SettingDocument } from "@/lib/manager-setting-store";
 import { nextJobCardNumber } from "@/lib/jobCardSequence";
 import { MongoServerError, ObjectId } from "mongodb";
@@ -169,7 +169,7 @@ async function changeDeleted(request: NextRequest, { params }: Context, deleted:
           const card = cardsById.get(source.sourceId);
           if (!card) return [];
           const selectedIds = "itemIds" in source ? new Set(source.itemIds) : null;
-          return settingItems(card).filter(item => item.sentToAfterSettingPolish && (selectedIds
+          return settingPostingItems(card).filter(item => item.sentToAfterSettingPolish && (selectedIds
             ? selectedIds.has(item.itemId!) && item.postPolishCardId === body.id
             : !item.postPolishCardId && item.afterPolishWorkerId === id));
         });

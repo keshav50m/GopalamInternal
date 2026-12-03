@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAuthenticatedUser } from "@/lib/manager-auth";
 import { settingCollections, serializeSettingCard } from "@/lib/manager-setting-store";
 import { filingCollections, type PostPolishDocument } from "@/lib/manager-post-polish-store";
-import { hasReceivedDetails, settingItems, SETTING_HANDOFF_CALCULATION_VERSION, type PolishCardLink, type SettingPostingUpdate } from "@/lib/manager-setting";
+import { hasReceivedDetails, settingItems, settingPostingItems, updateReceiptPosting, SETTING_HANDOFF_CALCULATION_VERSION, type PolishCardLink, type SettingPostingUpdate } from "@/lib/manager-setting";
 import { postedTotals, repostableSettingItems } from "@/lib/manager-polish-handoff";
 import { nextJobCardNumbers } from "@/lib/jobCardSequence";
 
@@ -39,13 +39,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         workerId: new ObjectId(id), deletedAt: { $exists: false } }, { session }).toArray();
       const byId = new Map(cards.map(card => [card._id.toHexString(), card]));
       const postingStatus = await repostableSettingItems(cards, polish.db, session);
-      const groups = new Map<number, { card: typeof cards[number]; items: ReturnType<typeof settingItems> }[]>();
+      const groups = new Map<number, { card: typeof cards[number]; items: ReturnType<typeof settingPostingItems> }[]>();
       for (const selection of selections) {
         const card = byId.get(selection.id);
         if (!card || card.revision !== selection.revision) throw new PostError("A selected card changed. Reload before posting.");
         card.items = settingItems(card);
         const selectedIds = new Set(selection.itemIds);
-        const items = card.items.filter(item => selectedIds.has(item.itemId!));
+        const items = settingPostingItems(card).filter(item => selectedIds.has(item.itemId!));
         if (items.length !== selection.itemIds.length || items.some(item => (item.sentToAfterSettingPolish && !postingStatus.get(selection.id)?.has(item.itemId!)) || !hasReceivedDetails(item))) {
           throw new PostError("Select received items without an active polish card.");
         }
@@ -64,6 +64,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         const link = { id: _id.toHexString(), workerId: body.workerId as string, code: numbering.jobCardCode };
         const sources = group.map(({ card, items }) => ({
           sourceId: card._id.toHexString(), workerId: id, code: card.jobCardCode, itemIds: items.map(item => item.itemId!),
+          receiptLabels: items.map(receipt => {
+            const parentIndex = card.items!.findIndex(item => item.itemId === receipt.itemId || item.receipts?.some(row => row.receiptId === receipt.itemId));
+            const parent = card.items![parentIndex];
+            const receiptIndex = parent.itemId === receipt.itemId ? 0 : (parent.receipts?.findIndex(row => row.receiptId === receipt.itemId) ?? -1) + 1;
+            return `Item ${parentIndex + 1} · SKU ${receiptIndex + 1}`;
+          }),
         }));
         newCards.push({
           _id, ...numbering, workerId: new ObjectId(body.workerId), karats: [karat],
@@ -75,9 +81,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         for (const { card, items: selected } of group) {
           linksByCard.set(card._id.toHexString(), link);
           const selectedIds = new Set(selected.map(item => item.itemId));
-          card.items = card.items!.map(item => selectedIds.has(item.itemId) ? {
-            ...item, sentToAfterSettingPolish: true, afterPolishWorkerId: body.workerId, postPolishCardId: link.id,
-          } : item);
+          card.items = updateReceiptPosting(card.items!, [...selectedIds] as string[], link, { at: now.toISOString(), by: actor });
           for (const itemId of selectedIds) postingStatus.get(card._id.toHexString())?.delete(itemId!);
           card.polishLinks = [...(card.polishLinks ?? []), link];
           card.revision += 1;

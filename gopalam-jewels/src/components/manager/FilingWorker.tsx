@@ -5,6 +5,7 @@ import { formatWeight } from "@/lib/manager-weight-format";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Plus, X } from "lucide-react";
 import {
+  compareJobCardCompletion,
   FILING_ROWS_PER_SIDE,
   parseFilingRows,
   validateJobCardKarat,
@@ -80,7 +81,7 @@ function SettingGivenDetails({ handoff }: { handoff: SettingHandoff }) {
 function SettingSourceLink({ handoff }: { handoff: SettingHandoff }) {
   const sources = handoff.sources ?? [handoff];
   return <>{sources.map(source => <Link key={source.sourceId} className={styles.settingSource}
-    href={`/manager/gold/setting/${source.workerId}?card=${source.sourceId}`}>{source.code}</Link>)}</>;
+    href={`/manager/gold/setting/${source.workerId}?card=${source.sourceId}`}>{source.code}{"receiptLabels" in source && source.receiptLabels?.length ? ` · ${source.receiptLabels.map(label=>label.replace(/Receipt /g,"SKU ")).join(", ")}` : ""}</Link>)}</>;
 }
 
 const formatTotal = (value: number | null) => value === null ? "Check numeric values" : formatWeight(value);
@@ -256,7 +257,8 @@ function JobCardEditor({
         <fieldset className={styles.karats}><legend>Gold purity · Select one</legend>{[9, 14, 18, 22].map(karat => <label key={karat}><input type="checkbox" checked={karats.includes(karat)} disabled={saving || Boolean(handoff)} onChange={event => setKarats(current => event.target.checked ? [...current, karat] : current.filter(value => value !== karat))}/>{karat} Karat</label>)}</fieldset>
       </header>
       <div className={styles.ledger}>
-        {handoff ? <div className={styles.savedMeta}><CreatedAt value={entry?.createdAt} /><SettingSourceLink handoff={handoff}/></div>
+        {handoff ? <div className={styles.savedMeta}>
+<CreatedAt value={entry?.createdAt} /><SettingSourceLink handoff={handoff}/></div>
           : <CreatedAt value={entry?.createdAt} />}
         {SECTIONS.map(({ side, title, suggestions }) => {
           const names = new Map<string, string>();
@@ -339,6 +341,7 @@ export default function FilingWorker({ workerId, cardId, prePolish: beforePolish
   const [entries, setEntries] = useState<FilingEntry[]>(initialData?.entries ?? []);
   const [nextCursor, setNextCursor] = useState<FilingWorkerData["nextCursor"]>(initialData?.nextCursor ?? null);
   const [paging, setPaging] = useState(false);
+  const [completing, setCompleting] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(cardId ? [cardId.toLowerCase()] : []));
   const [loading, setLoading] = useState(!initialData && !initialError);
   const [draft, setDraft] = useState<FilingEntry | null | undefined>(undefined);
@@ -390,6 +393,20 @@ export default function FilingWorker({ workerId, cardId, prePolish: beforePolish
     } catch (error) {
       setError(error instanceof Error ? error.message : "Unable to load older job cards.");
     } finally { setPaging(false); }
+  }
+
+  async function setCompleted(entry: FilingEntry, completed: boolean) {
+    setCompleting(true); setError("");
+    try {
+      const response = await fetch(`/api/manager/gold/workers/${workerId}/completion`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stage: afterPolish ? "post-polish" : prePolish ? "pre-polish" : "filing", id: entry.id, revision: entry.revision, completed }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Unable to save completion.");
+      setEntries(current => current.map(card => card.id === entry.id ? { ...card, completed, ...result } : card));
+    } catch (error) { setError(error instanceof Error ? error.message : "Unable to save completion."); }
+    finally { setCompleting(false); }
   }
 
   function openEditor(entry: FilingEntry | null) {
@@ -451,9 +468,9 @@ export default function FilingWorker({ workerId, cardId, prePolish: beforePolish
   }
 
   const orderedEntries = useMemo(() => [...entries]
-    .sort((a, b) => afterPolish
+    .sort((a, b) => compareJobCardCompletion(a, b) || (afterPolish
       ? (b.sequenceNumber ?? 0) - (a.sequenceNumber ?? 0)
-      : b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)), [afterPolish, entries]);
+      : b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))), [afterPolish, entries]);
   function renderEditor(entry: FilingEntry | null, inline = false) {
     return <JobCardEditor key={entry?.id ?? "new"} entry={entry} fields={fields} endpoint={endpoint}
       onCancel={() => setDraft(undefined)} onSaved={onSaved} onDeleted={onDeleted} hiddenFields={hiddenFields}
@@ -492,7 +509,7 @@ export default function FilingWorker({ workerId, cardId, prePolish: beforePolish
             <div className={styles.history}>
               {orderedEntries.map(entry => afterPolish && draft?.id === entry.id ? renderEditor(draft, true) : (
                 <JobCardDisclosure key={entry.id} id={afterPolish ? `polish-card-${entry.id}` : undefined}
-                  code={entry.jobCardCode || "Job card"} createdAt={entry.createdAt} karats={entry.karats ?? []}
+                  code={`${entry.completed ? "✓ " : ""}${entry.jobCardCode || "Job card"}`} detail={entry.completed ? "Completed" : undefined} createdAt={entry.createdAt} karats={entry.karats ?? []}
                   expanded={expanded.has(entry.id)}
                   onToggle={() => setExpanded(current => { const next = new Set(current); if (next.has(entry.id)) next.delete(entry.id); else next.add(entry.id); return next; })}>
                   {() => {
@@ -502,14 +519,15 @@ export default function FilingWorker({ workerId, cardId, prePolish: beforePolish
                     return <>
                   <div className={styles.ledger}>
                     <div className={styles.savedMeta}>
+                      <label className={styles.completion}><input type="checkbox" aria-label={`Mark ${entry.jobCardCode || "job card"} completed`} checked={entry.completed ?? false} disabled={worker.deleted || draft !== undefined || completing} onChange={event => void setCompleted(entry, event.target.checked)}/>Completed</label>
                       {entry.jobCardCode && <strong className={styles.jobCardCode}>{entry.jobCardCode}</strong>}
                       <CreatedAt value={entry.createdAt} />
                       {entry.settingHandoff && <SettingSourceLink handoff={entry.settingHandoff}/>}
                       {!!entry.karats?.length && <p className={styles.savedKarats}>{entry.karats.map(karat => `${karat} Karat`).join(" · ")}</p>}
                       {!worker.deleted && (
                         <div className={styles.savedActions}>
-                          <button type="button" className={managerStyles.secondary} disabled={draft !== undefined} onClick={() => openEditor(entry)}>Edit record</button>
-                          <DeleteJobCard entry={entry} endpoint={endpoint} onDeleted={onDeleted} disabled={draft !== undefined} />
+                          <button type="button" className={managerStyles.secondary} disabled={draft !== undefined || completing} onClick={() => openEditor(entry)}>Edit record</button>
+                          <DeleteJobCard entry={entry} endpoint={endpoint} onDeleted={onDeleted} disabled={draft !== undefined || completing} />
                         </div>
                       )}
                     </div>

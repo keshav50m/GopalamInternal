@@ -2,7 +2,7 @@ import { ObjectId, type AnyBulkWriteOperation, type ClientSession, type Collecti
 import { nextJobCardNumber } from "@/lib/jobCardSequence";
 import { filingCollections, type PostPolishDocument } from "@/lib/manager-post-polish-store";
 import { handoffCollection, serializeSettingCard, type SettingDocument } from "@/lib/manager-setting-store";
-import { postedTotals, settingItems, SETTING_HANDOFF_CALCULATION_VERSION, type PolishCardLink, type SettingHandoff, type SettingItem } from "@/lib/manager-setting";
+import { postedTotals, settingPostingItems, SETTING_HANDOFF_CALCULATION_VERSION, type PolishCardLink, type SettingHandoff, type SettingItem } from "@/lib/manager-setting";
 
 type PolishStore = Awaited<ReturnType<typeof filingCollections>>;
 
@@ -13,7 +13,7 @@ export { postedTotals, sumWeights } from "@/lib/manager-setting";
 function groupSentItems(card: WithId<SettingDocument>) {
   const groups = new Map<string, SettingItem[]>();
   if (card.deletedAt) return groups;
-  for (const item of settingItems(card)) {
+  for (const item of settingPostingItems(card)) {
     if (item.postPolishCardId || !item.sentToAfterSettingPolish || !item.afterPolishWorkerId) continue;
     const group = groups.get(item.afterPolishWorkerId) ?? [];
     group.push(item);
@@ -106,7 +106,7 @@ async function syncPostedCards(
   const links: PolishCardLink[] = [];
   const changedId = changed._id.toHexString();
   const active = { deletedAt: { $exists: false } };
-  const restoreIds = restoreSourceCard ? [...new Set(settingItems(changed).flatMap(item =>
+  const restoreIds = restoreSourceCard ? [...new Set(settingPostingItems(changed).flatMap(item =>
     item.sentToAfterSettingPolish && item.postPolishCardId ? [item.postPolishCardId] : [],
   ))].map(id => new ObjectId(id)) : [];
   // Auto-removal stores a zero item count. An explicit polish deletion must only be undone from polish.
@@ -134,7 +134,7 @@ async function syncPostedCards(
       const card = byId.get(source.sourceId);
       if (!card || card.deletedAt) return [];
       const selectedIds = new Set(source.itemIds);
-      const selected = settingItems(card).filter(item => selectedIds.has(item.itemId!) && item.sentToAfterSettingPolish && item.postPolishCardId === batchId);
+      const selected = settingPostingItems(card).filter(item => selectedIds.has(item.itemId!) && item.sentToAfterSettingPolish && item.postPolishCardId === batchId);
       if (source.sourceId === changedId && selected.length) restoredItems = true;
       return selected;
     });
@@ -164,7 +164,7 @@ async function syncPostedCards(
 export async function repostableSettingItems(cards: WithId<SettingDocument>[], db: Db, session?: ClientSession) {
   const ids = new Set<string>();
   const legacyIds = new Set<string>();
-  const itemsByCard = cards.map(card => ({ card, items: card.items ?? settingItems(card) }));
+  const itemsByCard = cards.map(card => ({ card, items: settingPostingItems(card) }));
   for (const { card, items } of itemsByCard) for (const item of items) {
     if (!item.sentToAfterSettingPolish) continue;
     if (item.postPolishCardId) ids.add(item.postPolishCardId);
@@ -211,7 +211,7 @@ export async function refreshPolishHandoffTotals(store: PolishStore, records: Wi
       const card = byId.get(source.sourceId);
       if (!card) return [];
       const selected = "itemIds" in source ? new Set(source.itemIds) : null;
-      return settingItems(card).filter(item => item.sentToAfterSettingPolish && (selected
+      return settingPostingItems(card).filter(item => item.sentToAfterSettingPolish && (selected
         ? selected.has(item.itemId!) && item.postPolishCardId === record._id.toHexString()
         : !item.postPolishCardId && item.afterPolishWorkerId === record.workerId.toHexString()));
     });

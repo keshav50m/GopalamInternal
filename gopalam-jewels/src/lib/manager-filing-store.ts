@@ -20,6 +20,7 @@ type WorkerDocument = {
 };
 
 export type FilingDocument = {
+  completed?: boolean;
   sequenceNumber?: number;
   jobCardCode?: string;
   karats?: number[];
@@ -59,6 +60,7 @@ export async function filingCollections({ initialize = true } = {}) {
 export function serializeFilingEntry(entry: WithId<FilingDocument>): FilingEntry {
   return {
     id: entry._id.toHexString(),
+    completed: entry.completed ?? false,
     sequenceNumber: entry.sequenceNumber,
     jobCardCode: entry.jobCardCode,
     karats: entry.karats ?? [],
