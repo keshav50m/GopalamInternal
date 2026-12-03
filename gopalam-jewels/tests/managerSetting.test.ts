@@ -17,7 +17,7 @@ test('Received SKU count survives normalization and edits without changing weigh
   assert.ok('data' in edited);
   if ('data' in edited) {
     assert.equal(edited.data.items[0].received.sku.count, '0');
-    assert.deepEqual(postedTotals(edited.data.items), totals);
+    assert.deepEqual(postedTotals(edited.data.items), { ...totals, skuCount: 0 });
   }
   for (const count of ['-1', '1.5', 'count', '1000000000']) {
     items[0].received.sku.count = count;
@@ -215,7 +215,13 @@ test('all four manufacturing purities save independently', () => {
   }
 });
 
-test('Items sent sums selected Given SKU counts, keeping structural item count separate', () => {
- const a=blankSettingItem(), b=blankSettingItem(); a.given.sku.count='5'; b.given.sku.count='3'; a.received.sku.count='99';
- assert.equal(postedTotals([a,b]).skuCount,8); assert.equal(postedTotals([a]).skuCount,5); assert.equal(postedTotals([a,b]).itemCount,2);
+test('Items sent sums selected Received SKU counts without falling back to Given', () => {
+ const a=blankSettingItem(), b=blankSettingItem();
+ a.given.sku.count='5'; a.received.sku.count='4';
+ b.given.sku.count='9'; b.received.sku.count='3';
+ assert.equal(postedTotals([a,b]).skuCount,7);
+ assert.equal(postedTotals([a]).skuCount,4);
+ assert.equal(postedTotals([a,b]).itemCount,2);
+ b.received.sku.count=''; assert.equal(postedTotals([b]).skuCount,0);
+ b.received.sku.count='0'; assert.equal(postedTotals([b]).skuCount,0);
 });

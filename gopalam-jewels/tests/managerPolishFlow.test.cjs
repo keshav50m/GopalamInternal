@@ -56,7 +56,7 @@ test('Setting to polish calculations, migration, posting, Undo and bounded batch
         // Cards saved under the old formula upgrade on read, preserving Received entries and their identities.
         await db.collection('managerGoldPostPolishEntries').updateOne({ _id: new ObjectId(fourteen.id) }, { $set: { 'settingHandoff.colorStoneWeight': '0', 'settingHandoff.diamondWeight': '0', values: [{ fieldId: 'legacy-item-weight', label: 'Item weight', given: '', received: '.5' }] }, $unset: { 'settingHandoff.calculationVersion': '' } });
         const migrated = (await call(polish, target, 'GET')).entries.find(x => x.id === fourteen.id);
-        assert.equal(migrated.settingHandoff.calculationVersion, 3);
+        assert.equal(migrated.settingHandoff.calculationVersion, 4);
         assert.equal(migrated.settingHandoff.colorStoneWeight, '0.659998');
         assert.equal(migrated.settingHandoff.diamondWeight, '2.472');
         assert.equal(migrated.values[0].received, '.5');
