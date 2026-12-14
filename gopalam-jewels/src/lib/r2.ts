@@ -99,3 +99,19 @@ export const getPrivatePdfFromR2 = async (objectKey: string) => {
   if (!response.Body) throw new Error("Private PDF object has no body");
   return response.Body.transformToByteArray();
 };
+
+// Manufacturing uses the existing R2 image configuration and upload helper.
+export function manufacturingImageBucket() {
+  return getR2Config().bucketName;
+}
+
+export async function putManufacturingImage(body: Uint8Array, objectKey: string, contentType: string) {
+  return uploadImageToR2({ body, objectKey, contentType });
+}
+
+export async function getManufacturingImage(objectKey: string, bucket = manufacturingImageBucket()) {
+  const { client } = getR2Config();
+  const response = await client.send(new GetObjectCommand({ Bucket: bucket, Key: objectKey }));
+  if (!response.Body) throw new Error("Item image has no body");
+  return response.Body.transformToByteArray();
+}

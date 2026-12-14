@@ -279,3 +279,17 @@ test('SKU blocks use their own Received material weights directly without alloca
   assert.equal(pendingSettingCount(result.data.items[0]),0);
  }
 });
+
+test('item image survives normalization, editing and posting without changing totals', () => {
+  const value = card();
+  const imageId = '12345678-1234-1234-1234-123456789abc';
+  const parsed = parseSettingCard({ ...value, items: value.items.map(item => ({ ...item, imageId })) });
+  assert.ok('data' in parsed);
+  if (!('data' in parsed)) return;
+  assert.equal(settingItems(parsed.data)[0].imageId, imageId);
+  assert.equal(settingPostingItems(parsed.data)[0].imageId, imageId);
+  assert.deepEqual(postedTotals(parsed.data.items), postedTotals(value.items));
+  assert.ok('error' in parseSettingCard({ ...value, items: value.items.map(item => ({ ...item, imageId: '../other' })) }));
+  const removed = parseSettingCard({ ...parsed.data, items: parsed.data.items.map(item => ({ ...item, imageId: undefined })) });
+  assert.ok('data' in removed && removed.data.items[0].imageId === undefined);
+});

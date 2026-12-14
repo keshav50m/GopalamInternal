@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import SettingItemImage from "./SettingItemImage";
 import { formatWeight } from "@/lib/manager-weight-format";
 import { memo, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft, Plus, X } from "lucide-react";
@@ -99,14 +100,23 @@ function ReceiptEditor({ item, number, busy, onChange }: { item: SettingItem; nu
 
 const newReceiptItem = (): SettingItem => ({ ...blankSettingItem(), receipts: [], receivedWeightMode: true });
 
-function CardEditor({ entry, onCancel, onSave, busy }: {
-  entry: SettingCard | null; onCancel: () => void; onSave: (data: SettingCardInput) => Promise<void>;
+function CardEditor({ workerId, entry, onCancel, onSave, busy: saving }: {
+  workerId: string; entry: SettingCard | null; onCancel: () => void; onSave: (data: SettingCardInput) => Promise<void>;
   busy: boolean;
 }) {
+  const [uploading, setUploading] = useState(false);
+  const busy = saving || uploading;
   const [data, setData] = useState<SettingCardInput>(() => entry ? { items: structuredClone(settingItems(entry)).map(item=>({...item,receipts:item.receipts ?? [],receivedWeightMode:true})), karats: [...entry.karats], afterPolishWorkerId: entry.afterPolishWorkerId } : { items: [newReceiptItem()], karats: [] });
+  const [initialDraft] = useState(() => JSON.stringify(data));
   const [error, setError] = useState("");
+  function closeEditor() {
+    if (busy) return;
+    if (JSON.stringify(data) !== initialDraft && !window.confirm("Discard unsaved changes and close this job card?")) return;
+    onCancel();
+  }
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     const parsed = parseSettingCard(data);
     if ("error" in parsed) { setError(parsed.error); return; }
     setError("");
@@ -116,8 +126,15 @@ function CardEditor({ entry, onCancel, onSave, busy }: {
       setError(error instanceof Error ? error.message : "Unable to save job card.");
     }
   }
-  return <form onSubmit={save} className={styles.card} aria-label={entry ? "Edit setting job card" : "New setting job card"}>
+  return <form onSubmit={save} className={`${styles.card} ${styles.editor}`} aria-label={entry ? "Edit setting job card" : "New setting job card"}>
     <header className={styles.cardHeader}><h2>{entry ? `Edit ${entry.jobCardCode}` : "New setting job card"}</h2><fieldset className={styles.karats}><legend>Gold purity · Select one</legend>{[9, 14, 18, 22].map(karat => <label key={karat}><input type="checkbox" checked={data.karats.includes(karat)} disabled={busy} onChange={event => setData({ ...data, karats: event.target.checked ? [...data.karats, karat] : data.karats.filter(value => value !== karat) })}/>{karat} Karat</label>)}</fieldset></header>
+    <div className={styles.floatingSave}>
+      <span>{entry?.jobCardCode ?? "New job card"}</span>
+      <div className={manager.actions}>
+        <button type="button" className={manager.secondary} disabled={busy} onClick={closeEditor}>Close edit</button>
+        <button type="submit" disabled={busy}>{uploading ? "Uploading image…" : saving ? "Saving…" : "Save job card"}</button>
+      </div>
+    </div>
     <div className={styles.grid}><aside className={styles.meta}><span>Created</span>{entry ? <time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))} IST</time> : <span>Set on save</span>}<span>{data.items.length} {data.items.length === 1 ? "item" : "items"}</span><button className={styles.addItem} type="button" disabled={busy || data.items.length >= 100} onClick={() => setData(current => ({ ...current, items: [...current.items, newReceiptItem()] }))}><Plus size={16}/>Add item</button></aside><div className={styles.items}>
       {data.items.map((item, index) => {
         function updateItem(changes: Partial<SettingItem>) {
@@ -126,9 +143,10 @@ function CardEditor({ entry, onCancel, onSave, busy }: {
             items: current.items.map((item, position) => position === index ? { ...item, ...changes } : item),
           }));
         }
-        return <section className={styles.item} key={index} aria-label={`Item ${index + 1}`}>
+        return <section className={styles.item} key={item.itemId ?? index} aria-label={`Item ${index + 1}`}>
           <header className={styles.itemHeader}>
             <h3>Item {index + 1}</h3>
+            <SettingItemImage workerId={workerId} itemId={item.itemId} imageId={item.imageId} disabled={busy} onBusy={setUploading} onChange={imageId => updateItem({ imageId })}/>
             {data.items.length > 1 && <button type="button" className={styles.removeItem} disabled={busy}
               onClick={() => setData(current => ({ ...current, items: current.items.filter((_, position) => position !== index) }))}>
               <X size={14} aria-hidden="true"/>Remove item {index + 1}
@@ -144,7 +162,7 @@ function CardEditor({ entry, onCancel, onSave, busy }: {
     <footer className={styles.footer}><button type="button" className={styles.addItem}
       disabled={busy || data.items.length >= 100}
       onClick={() => setData(current => ({ ...current, items: [...current.items, newReceiptItem()] }))}>
-      <Plus size={16}/>Add item</button>{error && <p role="alert" className={manager.error}>{error}</p>}<div className={manager.actions}><button type="button" disabled={busy} className={manager.secondary} onClick={onCancel}>Cancel</button><button disabled={busy}>{busy ? "Saving…" : "Save job card"}</button></div></footer>
+      <Plus size={16}/>Add item</button>{error && <p role="alert" className={manager.error}>{error}</p>}<div className={manager.actions}><button type="button" disabled={busy} className={manager.secondary} onClick={closeEditor}>Cancel</button><button disabled={busy}>{busy ? "Saving…" : "Save job card"}</button></div></footer>
   </form>;
 }
 
@@ -277,13 +295,13 @@ export default function SettingWorker({ workerId, cardId, initialData, initialEr
         {postedLinks.map(link => <Link key={link.id} href={`/manager/gold/polish/after-setting/${link.workerId}?card=${link.id}`}>{link.code}</Link>)}
       </section>}
       {worker.deleted && <p className={styles.readOnly}>This worker is deleted. Saved job cards are available to view.</p>}
-      {draft === null && !worker.deleted && <CardEditor entry={null} onSave={save} onCancel={() => setDraft(undefined)} busy={busy}/>}
+      {draft === null && !worker.deleted && <CardEditor workerId={workerId} entry={null} onSave={save} onCancel={() => setDraft(undefined)} busy={busy}/>}
       {message && <DismissibleNotice message={message} disabled={busy} onDismiss={() => { setMessage(""); setDeleted(null); }}>{deleted && <button type="button" className={manager.secondary} disabled={busy} onClick={() => void changeDeleted(deleted, true)}>Undo delete</button>}</DismissibleNotice>}
       {confirmDelete && <section className={styles.confirm} role="alertdialog" aria-label="Delete setting job card"><p>Delete {confirmDelete.jobCardCode}?</p><div className={manager.actions}><button className={manager.secondary} disabled={busy} onClick={() => setConfirmDelete(null)}>Keep job card</button><button className={manager.danger} disabled={busy} onClick={() => void changeDeleted(confirmDelete, false)}>Confirm delete</button></div></section>}
       {error && <p className={manager.error} role="alert">{error}</p>}
       <div className={styles.historyHeading}><h2>Job cards</h2><span>{entries.length} {nextCursor ? "loaded" : entries.length === 1 ? "record" : "records"}</span></div>
       {entries.length ? sortedEntries.map(entry => draft?.id === entry.id
-        ? <CardEditor key={entry.id} entry={draft} onSave={save} onCancel={() => setDraft(undefined)} busy={busy}/>
+        ? <CardEditor workerId={workerId} key={entry.id} entry={draft} onSave={save} onCancel={() => setDraft(undefined)} busy={busy}/>
         : <JobCardDisclosure id={`setting-card-${entry.id}`} key={entry.id} code={`${settingCardCompleted(entry) ? "✓ " : ""}${entry.jobCardCode}`}
           createdAt={entry.createdAt} karats={entry.karats} expanded={expanded.has(entry.id)}
           detail={`${settingCardCompleted(entry) ? "Completed · " : ""}${entry.items.length} ${entry.items.length === 1 ? "item" : "items"}${selection[entry.id]?.itemIds.length ? ` · ${selection[entry.id].itemIds.length} selected` : ""}`}
@@ -295,7 +313,7 @@ export default function SettingWorker({ workerId, cardId, initialData, initialEr
         </div>
         <div className={styles.grid}><aside className={styles.meta}><strong>{entry.jobCardCode}</strong><span>Created</span><time dateTime={entry.createdAt}>{dateFormat.format(new Date(entry.createdAt))} IST</time><span>{entry.karats.map(karat => `${karat} Karat`).join(" · ")}</span>{!worker.deleted && <div className={styles.cardActions}><button className={manager.secondary} disabled={busy || draft !== undefined} onClick={() => { setDraft(entry); setError(""); }}>Edit record</button><button className={manager.danger} disabled={busy || draft !== undefined} onClick={() => setConfirmDelete(entry)}>Delete job card</button></div>}</aside><div className={styles.items}>{settingItemsInDisplayOrder(entry.items).map(({ item, index }) => (
           <section className={styles.item} key={item.itemId}>
-            <header className={styles.itemHeader}><h3>Item {index + 1}</h3><label className={styles.completion}><input type="checkbox" aria-label={`Mark item ${index + 1} completed`} checked={item.completed ?? false} disabled={busy || draft !== undefined || worker.deleted} onChange={event => void setCompleted(entry, item.itemId!, event.target.checked)}/>Completed</label></header>
+            <header className={styles.itemHeader}><h3>Item {index + 1}</h3><SettingItemImage workerId={workerId} itemId={item.itemId} imageId={item.imageId}/><label className={styles.completion}><input type="checkbox" aria-label={`Mark item ${index + 1} completed`} checked={item.completed ?? false} disabled={busy || draft !== undefined || worker.deleted} onChange={event => void setCompleted(entry, item.itemId!, event.target.checked)}/>Completed</label></header>
             <div className={styles.sides}>
               <SideDetails value={item.given} side="given"/>
               <div className={styles.receipts}>

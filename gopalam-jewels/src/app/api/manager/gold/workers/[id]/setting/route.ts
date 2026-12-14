@@ -42,6 +42,10 @@ async function mutate(request: NextRequest, { params }: Context, action: "create
     const parsed = action === "create" || action === "edit" ? parseSettingCard(body) : null;
     if (parsed && "error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
     const [{ client, db, workers, entries }, polish] = await Promise.all([settingCollections(), polishCollections()]);
+    if (parsed && "data" in parsed) {
+      const imageIds = [...new Set(parsed.data.items.flatMap(item => item.imageId ? [item.imageId] : []))];
+      if (imageIds.length && await db.collection<{ _id: string; workerId: string }>("managerSettingItemImages").countDocuments({ _id: { $in: imageIds }, workerId: id }) !== imageIds.length) return NextResponse.json({ error: "An item image is unavailable. Please upload it again." }, { status: 400 });
+    }
     const workerId = new ObjectId(id);
     const actor = auth.user._id!.toHexString();
     const now = new Date();

@@ -13,7 +13,7 @@ export type SettingReceipt = {
   sentToAfterSettingPolish: boolean; afterPolishWorkerId?: string; postPolishCardId?: string;
   createdAt?: string; createdBy?: string; updatedAt?: string; updatedBy?: string; postedAt?: string; postedBy?: string;
 };
-export type SettingItem = { receivedWeightMode?: boolean; receiptCreatedAt?: string; receiptCreatedBy?: string; receiptUpdatedAt?: string; receiptUpdatedBy?: string; postedAt?: string; postedBy?: string; receipts?: SettingReceipt[]; allocatedColorStoneWeight?: string; allocatedDiamondWeight?: string; completed?: boolean; itemId?: string; postPolishCardId?: string; given: SettingSide; received: SettingSide; sentToAfterSettingPolish: boolean; afterPolishWorkerId?: string };
+export type SettingItem = { imageId?: string; receivedWeightMode?: boolean; receiptCreatedAt?: string; receiptCreatedBy?: string; receiptUpdatedAt?: string; receiptUpdatedBy?: string; postedAt?: string; postedBy?: string; receipts?: SettingReceipt[]; allocatedColorStoneWeight?: string; allocatedDiamondWeight?: string; completed?: boolean; itemId?: string; postPolishCardId?: string; given: SettingSide; received: SettingSide; sentToAfterSettingPolish: boolean; afterPolishWorkerId?: string };
 export type SettingCardInput = { items: SettingItem[]; karats: number[]; afterPolishWorkerId?: string };
 export type PolishCardLink = { id: string; workerId: string; code: string };
 export type SettingPostingUpdate = {
@@ -60,7 +60,7 @@ export function settingItems(card: { items?: SettingItem[]; given?: SettingSide;
       colorStones: side.colorStones.map(row => ({ ...row, barcode: row.barcode ?? "", name: row.name ?? "", size: row.size ?? "" })),
       diamonds: side.diamonds.map(row => ({ ...row, barcode: row.barcode ?? "", name: row.name ?? "", size: row.size ?? "" })),
     });
-    return { receivedWeightMode: item.receivedWeightMode, receiptCreatedAt: item.receiptCreatedAt, receiptCreatedBy: item.receiptCreatedBy, receiptUpdatedAt: item.receiptUpdatedAt, receiptUpdatedBy: item.receiptUpdatedBy, postedAt: item.postedAt, postedBy: item.postedBy, ...(item.receipts && { receipts: item.receipts.map(receipt => ({ ...receipt, received: normalize(receipt.received) })) }), ...(item.allocatedColorStoneWeight !== undefined && { allocatedColorStoneWeight: item.allocatedColorStoneWeight }), ...(item.allocatedDiamondWeight !== undefined && { allocatedDiamondWeight: item.allocatedDiamondWeight }), completed: item.completed ?? false, itemId: item.itemId ?? `legacy-${index}`, ...(item.postPolishCardId && { postPolishCardId: item.postPolishCardId }), given: normalize(item.given), received: normalize(item.received), sentToAfterSettingPolish: item.sentToAfterSettingPolish ?? false, ...(item.afterPolishWorkerId && { afterPolishWorkerId: item.afterPolishWorkerId }) };
+    return { imageId: item.imageId, receivedWeightMode: item.receivedWeightMode, receiptCreatedAt: item.receiptCreatedAt, receiptCreatedBy: item.receiptCreatedBy, receiptUpdatedAt: item.receiptUpdatedAt, receiptUpdatedBy: item.receiptUpdatedBy, postedAt: item.postedAt, postedBy: item.postedBy, ...(item.receipts && { receipts: item.receipts.map(receipt => ({ ...receipt, received: normalize(receipt.received) })) }), ...(item.allocatedColorStoneWeight !== undefined && { allocatedColorStoneWeight: item.allocatedColorStoneWeight }), ...(item.allocatedDiamondWeight !== undefined && { allocatedDiamondWeight: item.allocatedDiamondWeight }), completed: item.completed ?? false, itemId: item.itemId ?? `legacy-${index}`, ...(item.postPolishCardId && { postPolishCardId: item.postPolishCardId }), given: normalize(item.given), received: normalize(item.received), sentToAfterSettingPolish: item.sentToAfterSettingPolish ?? false, ...(item.afterPolishWorkerId && { afterPolishWorkerId: item.afterPolishWorkerId }) };
   });
 }
 
@@ -99,7 +99,7 @@ export function parseSettingCard(input: unknown): { data: SettingCardInput } | {
   if (body.afterPolishWorkerId !== undefined && (typeof body.afterPolishWorkerId !== "string" || !/^[a-f0-9]{24}$/.test(body.afterPolishWorkerId))) {
     return { error: "Choose a valid After setting polish worker." };
   }
-  const items = body.items === undefined ? [{ receivedWeightMode: body.receivedWeightMode, receipts: body.receipts, allocatedColorStoneWeight: body.allocatedColorStoneWeight, allocatedDiamondWeight: body.allocatedDiamondWeight, completed: body.completed, given: body.given, received: body.received, sentToAfterSettingPolish: body.sentToAfterSettingPolish, afterPolishWorkerId: body.afterPolishWorkerId, itemId: body.itemId, postPolishCardId: body.postPolishCardId }] : body.items;
+  const items = body.items === undefined ? [{ imageId: body.imageId, receivedWeightMode: body.receivedWeightMode, receipts: body.receipts, allocatedColorStoneWeight: body.allocatedColorStoneWeight, allocatedDiamondWeight: body.allocatedDiamondWeight, completed: body.completed, given: body.given, received: body.received, sentToAfterSettingPolish: body.sentToAfterSettingPolish, afterPolishWorkerId: body.afterPolishWorkerId, itemId: body.itemId, postPolishCardId: body.postPolishCardId }] : body.items;
   if (!Array.isArray(items) || !items.length || items.length > 100) return { error: "Add between 1 and 100 items per job card." };
   const cleaned: SettingItem[] = [];
   const ids = new Set<string>();
@@ -110,6 +110,7 @@ export function parseSettingCard(input: unknown): { data: SettingCardInput } | {
     if (item.afterPolishWorkerId !== undefined && (typeof item.afterPolishWorkerId !== "string" || !/^[a-f0-9]{24}$/.test(item.afterPolishWorkerId))) {
       return { error: "Choose a valid After setting polish worker." };
     }
+    if (item.imageId !== undefined && (typeof item.imageId !== "string" || !/^[a-f0-9-]{36}$/.test(item.imageId))) return { error: "Invalid item image." };
     if (item.completed !== undefined && typeof item.completed !== "boolean") return { error: "Completion must be checked or unchecked." };
     const itemId = item.itemId ?? `legacy-${index}`;
     if (typeof itemId !== "string" || !/^[a-zA-Z0-9-]{1,80}$/.test(itemId) || ids.has(itemId)) return { error: "Invalid or duplicate item identity." };
@@ -154,7 +155,7 @@ export function parseSettingCard(input: unknown): { data: SettingCardInput } | {
     if (receiptCount > 100) return { error: "Use up to 100 SKU records per job card." };
     const sentToAfterSettingPolish = item.sentToAfterSettingPolish ?? false;
     if (sentToAfterSettingPolish && !given.hasValue && !received.hasValue) return { error: "Enter details for every item assigned to After setting polish." };
-    if (given.hasValue || received.hasValue || receipts.length) cleaned.push({ ...allocations, ...(item.receipts !== undefined && { receipts }), completed: item.completed ?? false, itemId, ...(item.postPolishCardId && { postPolishCardId: item.postPolishCardId }), given: given.data, received: received.data, sentToAfterSettingPolish, ...(item.afterPolishWorkerId && { afterPolishWorkerId: item.afterPolishWorkerId }) });
+    if (given.hasValue || received.hasValue || receipts.length) cleaned.push({ imageId: item.imageId, ...allocations, ...(item.receipts !== undefined && { receipts }), completed: item.completed ?? false, itemId, ...(item.postPolishCardId && { postPolishCardId: item.postPolishCardId }), given: given.data, received: received.data, sentToAfterSettingPolish, ...(item.afterPolishWorkerId && { afterPolishWorkerId: item.afterPolishWorkerId }) });
   }
   return cleaned.length ? { data: { items: cleaned, karats: [body.karats[0]], ...(body.afterPolishWorkerId && { afterPolishWorkerId: body.afterPolishWorkerId }) } } : { error: "Enter at least one given or received detail." };
 }
