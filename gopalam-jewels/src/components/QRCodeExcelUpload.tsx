@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import * as XLSX from "xlsx";
-import QRUpdateReview, { type QRUpdateConflict } from "@/components/QRUpdateReview";
+import QRUpdateReview, { type QRUpdateConflict, type ResolvedQRUpdate } from "@/components/QRUpdateReview";
 import { resolveProductImageCandidates } from "@/utils/resolveProductImage";
 import { normalizeBarcode } from "@/utils/normalizeBarcode";
 import { getChangedQRFields, parseQRCode } from "@/utils/qrProductData";
@@ -77,7 +77,6 @@ export default function QRCodeExcelUpload({ setRows }: Props) {
           changedFields: [...changedFields],
           imageChoice: "existing",
           newImageFile: null,
-          status: "idle",
         });
       });
       const conflictByBarcode = new Map(nextConflicts.map((conflict) => [conflict.barcode, conflict]));
@@ -133,10 +132,13 @@ export default function QRCodeExcelUpload({ setRows }: Props) {
     }
   };
 
-  const changeConflict = (id: string, patch: Partial<QRUpdateConflict>) =>
-    setConflicts((current) => current.map((conflict) => conflict.id === id ? { ...conflict, ...patch } : conflict));
+  const changeConflicts = (patches: ReadonlyMap<string, Partial<QRUpdateConflict>>) =>
+    setConflicts((current) => current.map((conflict) => {
+      const patch = patches.get(conflict.id);
+      return patch ? { ...conflict, ...patch } : conflict;
+    }));
 
-  const resolveConflicts = (resolved: Array<{ id: string; barcode: string; newData: any; image: string; r2Image?: string; resolvedImageUrl?: string; fallbackImageUrl?: string }>) => {
+  const resolveConflicts = (resolved: ResolvedQRUpdate[]) => {
     const resolvedById = new Map(resolved.map((item) => [item.id, item]));
     setRows((currentRows) => currentRows.map((row) => {
       const result = resolvedById.get(row.__qrUpdateConflictId);
@@ -163,6 +165,6 @@ export default function QRCodeExcelUpload({ setRows }: Props) {
     <input type="file" accept=".xlsx,.xls" onChange={handleFileUpload} style={{ border: "1px solid #ccc", padding: "6px", borderRadius: "6px", background: "white", cursor: "pointer" }} />
     <PasteImport label="Paste QR codes" placeholder={"One complete QR value per line\n100234,ITEM-01,DIAMOND,4.50,0.75,0.20,25000,12,300"} onImport={(text) => importQRCodes(getPastedLines(text, ["qrCode", "QR_CODE"]))} />
     {conflicts.length > 0 && <button type="button" onClick={() => setReviewOpen(true)} style={{ display: "block", marginTop: "8px", border: 0, borderRadius: "6px", padding: "8px 12px", background: "#c9a84c", color: "white", fontWeight: 700, cursor: "pointer" }}>Review Updates ({conflicts.length})</button>}
-    <QRUpdateReview conflicts={conflicts} open={reviewOpen && conflicts.length > 0} onClose={() => setReviewOpen(false)} onChange={changeConflict} onResolved={resolveConflicts} />
+    {reviewOpen && <QRUpdateReview conflicts={conflicts} onClose={() => setReviewOpen(false)} onChange={changeConflicts} onResolved={resolveConflicts} />}
   </div>;
 }

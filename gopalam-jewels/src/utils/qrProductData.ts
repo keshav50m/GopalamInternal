@@ -1,3 +1,7 @@
+export const QR_UPDATE_BATCH_SIZE = 100;
+
+export type QRUpdateResult = { barcode: string; success: boolean; error?: string };
+
 export const QR_PRODUCT_FIELDS = [
   "ITEMNO",
   "STONE NAME",
